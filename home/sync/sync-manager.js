@@ -8,6 +8,11 @@ const crypto = require('crypto');
 const fs = require('fs/promises'); // 全文件异步 API（曾误用回调版 fs 导致 readFile 缺 cb 抛错）
 const path = require('path');
 
+const UPLOAD_TIMEOUT_MS = 15000; // 单请求超时下限：防止单个挂起的 fetch 卡死整个 drain 队列
+// 上传超时按文件大小动态计算（毫秒）：min(30s, max(15s, 2×KB/200KBps + 5s))（M1-C-解答 Q4 §5.2）
+const uploadTimeoutMs = (bytes) =>
+  Math.min(30000, Math.max(UPLOAD_TIMEOUT_MS, Math.round(((bytes / 1024) * 2 * 1000) / 200 + 5000)));
+
 function signHeaders(sync, streamKey) {
   const ts = Date.now().toString();
   const sign = crypto.createHmac('sha256', sync.hmacSecret).update(ts + ':' + streamKey).digest('hex');
@@ -83,7 +88,7 @@ function startSyncManager({ hls, hlsDir, streamKey, sync }) {
     }
     const res = await fetch(
       `${base}/sync/upload?name=${encodeURIComponent(name)}&stream=${encodeURIComponent(streamKey)}`,
-      { method: 'POST', headers: signHeaders(sync, streamKey), body: buf }
+      { method: 'POST', headers: signHeaders(sync, streamKey), body: buf, signal: AbortSignal.timeout(uploadTimeoutMs(buf.length)) }
     );
     if (!res.ok) throw new Error('HTTP ' + res.status);
     uploaded.add(name);
@@ -97,7 +102,7 @@ function startSyncManager({ hls, hlsDir, streamKey, sync }) {
   async function doDelete(name) {
     const res = await fetch(
       `${base}/sync/upload?name=${encodeURIComponent(name)}&stream=${encodeURIComponent(streamKey)}`,
-      { method: 'DELETE', headers: signHeaders(sync, streamKey) }
+      { method: 'DELETE', headers: signHeaders(sync, streamKey), signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS) }
     );
     if (!res.ok && res.status !== 404) throw new Error('HTTP ' + res.status);
     uploaded.delete(name);
@@ -132,7 +137,7 @@ function startSyncManager({ hls, hlsDir, streamKey, sync }) {
     try {
       const res = await fetch(
         `${base}/sync/manifest?stream=${encodeURIComponent(streamKey)}`,
-        { headers: signHeaders(sync, streamKey) }
+        { headers: signHeaders(sync, streamKey), signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS) }
       );
       if (!res.ok) return;
       const remote = new Set((await res.json()).names || []);

@@ -153,9 +153,23 @@
     // 错误以独立红色片段叠加，恢复播放后自动消失
     const renderStatus = () => {
       const mood = lastFatal ? "bad" : peerCount > 0 ? "ok" : "";
-      const lat = hlsInstance && typeof hlsInstance.latency === "number" ? hlsInstance.latency.toFixed(1) : "--";
+      // 三种延迟口径独立采集（M1-C-解答 Q2 §3.5）：互不混用，负值只出现在墙钟口径时不动播放逻辑
+      let lat = "--", edgeLat = "--", pdtLat = "--";
+      try {
+        if (hlsInstance) {
+          if (typeof hlsInstance.latency === "number") lat = hlsInstance.latency.toFixed(1); // 口径1：hls.js 内部 latency
+          const b = video.buffered; // 口径2：媒体缓冲边缘与播放位置之差
+          if (b && b.length) edgeLat = (b.end(b.length - 1) - video.currentTime).toFixed(1);
+          const lvl = hlsInstance.levels && hlsInstance.levels[hlsInstance.currentLevel]; // 口径3：墙钟与 PDT 边缘之差
+          const frags = lvl && lvl.fragments;
+          const lastFrag = frags && frags[frags.length - 1];
+          if (lastFrag && lastFrag.programDateTime) {
+            pdtLat = ((Date.now() - (lastFrag.programDateTime.getTime() + (lastFrag.duration || 0) * 1000)) / 1000).toFixed(1);
+          }
+        }
+      } catch (e) { /* 指标采集失败不影响状态栏 */ }
       statusEl.innerHTML =
-        `<span class="${mood}">${playState} | Peer:${peerCount} | P2P块:${p2pChunks} | 延迟:${lat}s（目标 ${syncCount * 2}s）</span>` +
+        `<span class="${mood}">${playState} | Peer:${peerCount} | P2P块:${p2pChunks} | 延迟:${lat}s（目标 ${syncCount * 2}s）| 边缘:${edgeLat}s | 墙钟:${pdtLat}s</span>` +
         (lastFatal ? ` <span class="bad">⚠️ ${lastFatal}</span>` : "");
     };
 
