@@ -1,5 +1,5 @@
 // logger.js —— 控制台日志镜像落盘（复用自 p2p/logger.js，改为可配置目录）
-// 用法：进程入口 require('./logger').init(dir) 一次即可，console.log/info/warn/error
+// 用法：进程入口加载本模块并调用 .init(dir) 一次即可，之后 console.log/info/warn/error
 //       全部追加写入 <dir>/live-YYYYMMDD.log，同时保留原控制台输出。
 // 保留策略：自动清理 14 天前的日志文件。
 

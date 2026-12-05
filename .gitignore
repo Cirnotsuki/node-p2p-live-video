@@ -9,6 +9,7 @@ home/data/
 # server 运行产物：聊天数据与同步镜像
 server/data/
 server/mirror/
+server/logs/
 
 # 协议逆向材料（npm 解包与下载件，可按 WIRE-PROTOCOL.md 文档命令重新获取）
 protocol-research/pkg-core/*
@@ -29,3 +30,7 @@ s-err.txt
 .DS_Store
 .env
 npm-debug.log*
+
+# seeder 回环自测的工作目录
+.selftest-hls/
+package-lock.json

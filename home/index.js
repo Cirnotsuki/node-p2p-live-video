@@ -7,10 +7,10 @@ const path = require('path');
 const NodeMediaServer = require('node-media-server');
 
 const CFG = require('../config'); // 全局统一配置（lab/config.js）
-require('./core/logger').init(path.join(__dirname, CFG.home.paths.logDir));
+require('./lib/logger').init(path.join(__dirname, CFG.home.paths.logDir));
 
-const { startFfmpegLoop } = require('./ingest/ffmpeg');
-const { startHlsManager } = require('./ingest/hls-manager');
+const { startFfmpegLoop } = require('./lib/ffmpeg');
+const { startHlsManager } = require('./lib/hls-manager');
 
 // 路径全部由 ../config.js 相对路径解析（禁止散落硬编码绝对路径）
 const hlsRoot = path.join(__dirname, CFG.home.paths.htmlDir, 'hls');
@@ -63,7 +63,7 @@ hls.on('added', (s) => console.log(`[hls] 新分片 ${s}`));
 hls.on('removed', (s) => console.log(`[hls] 移除分片 ${s}`));
 
 // 1.5) 分片同步器（M1-A）：本地切片 → 镜像目标（先 ts 后 m3u8，详见 lab/任务流程.md）
-const { startSyncManager } = require('./sync/sync-manager');
+const { startSyncManager } = require('./lib/sync-manager');
 startSyncManager({ hls, hlsDir, streamKey: CFG.stream.key, sync: CFG.sync });
 
 // 2) NMS：收 OBS 本地推流(1935) + HTTP 静态服务(8000，本地验证 m3u8 用)

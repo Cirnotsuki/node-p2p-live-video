@@ -2,17 +2,20 @@
   "name": "livejs-lab",
   "private": true,
   "description": "livejs P2P 改造实验区（M1~M4）。生产文件在 ../p2p/，本目录独立依赖树。",
-  "postinstall": "node patches/patch-nms-cors.js",
   "workspaces": [
     "home",
+    "seeder",
     "server",
     "web"
   ],
   "scripts": {
+    "postinstall": "node tools/patch-nms-cors.js",
     "home": "npm start --workspace home",
+    "seeder": "npm run seeder --workspace seeder",
     "server": "npm start --workspace server",
     "web": "npm run serve --workspace web",
     "logs:cloud": "node tools/cloud-logs.mjs",
-    "check": "node --check home/index.js && node --check home/core/logger.js && node --check home/ingest/ffmpeg.js && node --check home/ingest/hls-manager.js && node --check server/index.js && node --check server/routes/chat.js"
+    "tracker": "node tools/wt-tracker-lite.js",
+    "check": "node --check home/index.js && node --check home/lib/logger.js && node --check home/lib/ffmpeg.js && node --check home/lib/hls-manager.js && node --check home/lib/sync-manager.js && node --check home/lib/ecosystem.config.js && node --check seeder/index.js && node --check seeder/lib/peer-id.js && node --check seeder/lib/peer-session.js && node --check seeder/lib/segment-store.js && node --check seeder/lib/tracker-client.js && node --check seeder/lib/lib-infohash.js && node --check server/index.js && node --check server/lib/chat.js && node --check server/lib/sync.js && node --check server/lib/mirror-static.js && node --check server/lib/visitor-log.js && node --check web/serve.js && node --check tools/patch-nms-cors.js && node --check tools/sync-selftest.js"
   }
 }

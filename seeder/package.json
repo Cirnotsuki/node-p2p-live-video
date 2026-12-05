@@ -1,0 +1,16 @@
+{
+	"name": "seeder",
+	"version": "0.1.0",
+	"private": true,
+	"description": "推流端 Node 原生做种器（M3）：werift WebRTC + p2pml 线协议（回答 offer + 供片）",
+	"main": "index.js",
+	"type": "commonjs",
+	"scripts": {
+		"start": "node index.js",
+		"selftest": "node lib/selftest.mjs"
+	},
+	"dependencies": {
+		"debug": "^4.4.3",
+		"werift": "^0.29.3"
+	}
+}

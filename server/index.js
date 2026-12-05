@@ -7,7 +7,7 @@ const fs = require('fs/promises');
 const Koa = require('koa');
 const cors = require('@koa/cors');
 const { bodyParser } = require('@koa/bodyparser');
-const { createChatRoutes } = require('./routes/chat');
+const { createChatRoutes } = require('./lib/chat');
 
 const CFG = require('../config');
 const DATA_DIR = process.env.DATA_DIR || path.resolve(__dirname, '..', CFG.server.dataDir);
@@ -16,7 +16,7 @@ const PORT = Number(process.env.PORT) || CFG.server.port;
 const app = new Koa();
 
 // 观众/客户端连入记录（独立文件夹 logs/visitors/，按天 JSONL；新 IP 记 connect，活跃按分钟汇总）
-const { initVisitorLog, visitorMiddleware } = require('./visitor-log');
+const { initVisitorLog, visitorMiddleware } = require('./lib/visitor-log');
 initVisitorLog(path.join(__dirname, 'logs', 'visitors'));
 app.use(visitorMiddleware());
 
@@ -24,7 +24,7 @@ app.use(visitorMiddleware());
 app.use(cors({ origin: '*', credentials: false }));
 
 // 镜像静态服务（M1-C 切换前提）：观众端 HTTP 兜底源（自带 .m3u8/.ts MIME + ACAO）
-const { createMirrorStatic } = require('./mirror-static');
+const { createMirrorStatic } = require('./lib/mirror-static');
 app.use(
 	createMirrorStatic({
 		mirrorDir: path.resolve(__dirname, CFG.sync.mirrorDir),
@@ -45,7 +45,7 @@ app.use(chat.routes());
 app.use(chat.allowedMethods());
 
 // M1-A：分片同步接收（镜像写入 server/mirror/hls/<流名>/）
-const { createSyncRoutes } = require('./routes/sync');
+const { createSyncRoutes } = require('./lib/sync');
 app.use(
 	createSyncRoutes({
 		mirrorDir: path.resolve(__dirname, CFG.sync.mirrorDir),

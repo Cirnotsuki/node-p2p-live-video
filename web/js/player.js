@@ -1,0 +1,173 @@
+import { HlsJsP2PEngine } from 'p2p-media-loader-hlsjs';
+
+// ★ 默认指向云端新服务的镜像源；URL 参数可覆盖（不动代码）：
+//   ?src=<m3u8地址>  ?swarm=<swarmId>  ?api=<聊天API基址>
+// 本地/临时测试务必换 swarm（如 local-test），避免与公网 swarm 串包（红线 5.3）
+const q = new URLSearchParams(location.search);
+const API_BASE = (q.get('api') || 'http://127.0.0.1:3000').replace(/\/$/, '');
+const STREAM_URL = q.get('src') || 'http://127.0.0.1:3000/mirror/hls/jakEa6sUOi/index.m3u8';
+const SWARM_ID = q.get('swarm') || 'node-p2p-live-video';
+const syncCount = 10 + Math.floor(Math.random() * 8); // 本端错位目标（片数 × 2s ≈ 20~34s 延迟）
+let hlsInstance = null; // 延迟显示用引用（renderStatus 可能在实例创建前被定时器调用）
+
+const statsEl = document.getElementById('stats');
+document.getElementById('statsToggle').addEventListener('click', () => {
+	const collapsed = statsEl.classList.toggle('collapsed');
+	document.getElementById('container').classList.toggle('stats-collapsed', collapsed);
+	document.getElementById('statsToggle').textContent = collapsed ? '日志 ▼' : '日志 ▲';
+});
+const statusEl = document.getElementById('status');
+const log = (line) => {
+	const t = new Date().toLocaleTimeString('zh-CN', {
+		hour12: false,
+	});
+	statsEl.textContent += `[${t}] ${line}\n`;
+	statsEl.scrollTop = statsEl.scrollHeight;
+};
+
+let peerCount = 0;
+let p2pChunks = 0;
+let downBytes = 0,
+	upChunks = 0,
+	upBytes = 0; // P2P 收/传累计（字节）
+let playState = '初始化…';
+let lastFatal = ''; // 仅 fatal 错误后非空；恢复播放即清除
+
+// 状态栏始终渲染「综合当前状态」，任何单条日志都不整体覆盖它；
+// 错误以独立红色片段叠加，恢复播放后自动消失
+const renderStatus = () => {
+	const mood = lastFatal ? 'bad' : peerCount > 0 ? 'ok' : '';
+	// 三种延迟口径独立采集（M1-C-解答 Q2 §3.5）：互不混用，负值只出现在墙钟口径时不动播放逻辑
+	let lat = '--',
+		edgeLat = '--',
+		pdtLat = '--';
+	try {
+		if (hlsInstance) {
+			if (typeof hlsInstance.latency === 'number') lat = hlsInstance.latency.toFixed(1); // 口径1：hls.js 内部 latency
+			const b = video.buffered; // 口径2：媒体缓冲边缘与播放位置之差
+			if (b && b.length) edgeLat = (b.end(b.length - 1) - video.currentTime).toFixed(1);
+			const lvl = hlsInstance.levels && hlsInstance.levels[hlsInstance.currentLevel]; // 口径3：墙钟与 PDT 边缘之差
+			const frags = lvl && lvl.fragments;
+			const lastFrag = frags && frags[frags.length - 1];
+			if (lastFrag && lastFrag.programDateTime) {
+				pdtLat = ((Date.now() - (lastFrag.programDateTime.getTime() + (lastFrag.duration || 0) * 1000)) / 1000).toFixed(1);
+			}
+		}
+	} catch (e) {
+		/* 指标采集失败不影响状态栏 */
+	}
+	document.getElementById('viewerCount').textContent = String(peerCount + 1); // 左侧文字块 = 当前观众数（Peer 接入/断开监测）
+	statusEl.innerHTML =
+		`<span class="${mood}">${playState} | Peer:${peerCount} | P2P块:${p2pChunks} | 延迟:${lat}s（目标 ${syncCount * 2}s）| 边缘:${edgeLat}s | 墙钟:${pdtLat}s</span>` +
+		(lastFatal ? ` <span class="bad">⚠️ ${lastFatal}</span>` : '');
+};
+
+// 把 ICE 观测器（上方经典脚本）的 🧊 行搬进面板
+let iceFlushed = 0;
+setInterval(() => {
+	const iceQ = window.__iceLog || [];
+	if (iceQ.length > iceFlushed) {
+		iceQ.slice(iceFlushed).forEach((l) => log(`🧊 ${l}`));
+		iceFlushed = iceQ.length;
+	}
+	renderStatus(); // 每 2 秒顺带刷新延迟/Peer/块数
+}, 2000);
+
+const HlsWithP2P = HlsJsP2PEngine.injectMixin(window.Hls);
+const hls = new HlsWithP2P({
+	// 延迟换容量（产品决策 2026-12-05）：每端随机落后边缘 10~17 片（20~34 秒）——
+	// 拉流位置彼此错开，直播边缘的 HTTP 竞争转化为彼此缓冲区的 P2P 供给（命中率来源）
+	liveSyncDurationCount: syncCount, // 每端随机 10~17 片（20~34 秒），彼此错开
+	liveMaxLatencyDurationCount: 40, // 滞后超 80 秒强制追边，防漂移失控
+	maxBufferLength: 20, // 前向缓冲 20 秒，降卡顿
+	backBufferLength: 180, // 回看缓冲 3 分钟，控内存
+	p2p: {
+		core: {
+			// 现阶段：公共 tracker + 公共 STUN；M2 切自建 ws://114.132.229.184:8100 时在此双写过渡
+			announceTrackers: ['wss://tracker.novage.com.ua', 'wss://tracker.openwebtorrent.com'],
+			rtcConfig: {
+				iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:19302' }],
+			},
+			swarmId: SWARM_ID,
+		},
+		onHlsJsCreated(hlsInstance) {
+			const eng = hlsInstance.p2pEngine;
+			eng.addEventListener('onPeerConnect', (d) => {
+				peerCount++;
+				log(`✅ Peer 连上：${JSON.stringify(d)}`);
+				renderStatus();
+			});
+			eng.addEventListener('onPeerDisconnect', (d) => {
+				peerCount--;
+				log(`❌ Peer 断开：${JSON.stringify(d)}`);
+				renderStatus();
+			});
+			// 数据块事件只累加不打日志（逐块打印会每秒刷上百行），
+			// 累计值在心跳里统一汇报；分片完成/错误逐条记录（downloadSource 是命中率统计来源）
+			eng.addEventListener('onChunkDownloaded', (d) => {
+				p2pChunks++;
+				downBytes += typeof d === 'number' ? d : (d && d.bytes) || 0;
+			});
+			eng.addEventListener('onChunkUploaded', (d) => {
+				upChunks++;
+				upBytes += typeof d === 'number' ? d : (d && d.bytes) || 0;
+			});
+			eng.addEventListener('onSegmentLoaded', (d) => {
+				const s = d && d.segment ? d.segment : {};
+				log(`分片完成 seg_${s.externalId}：${(d.downloadSource || '?').toUpperCase()}（${((d.bytesLength || 0) / 1048576).toFixed(2)}MB）`);
+			});
+			eng.addEventListener('onSegmentError', (d) => {
+				log(`⚠️ 分片错误：${JSON.stringify(d)}`);
+			});
+		},
+	},
+});
+
+hlsInstance = hls; // 挂引用：renderStatus 每 2 秒读取延迟
+hls.on(Hls.Events.MANIFEST_PARSED, () => {
+	playState = 'm3u8 已解析';
+	log('✅ m3u8 解析成功');
+	renderStatus();
+});
+hls.on(Hls.Events.ERROR, (_evt, data) => {
+	log(`播放错误(${data.type}): ${data.details}${data.fatal ? ' [fatal]' : ''}`);
+	if (!data.fatal) return;
+	lastFatal = `${data.type}: ${data.details}`;
+	renderStatus();
+	// hls.js 官方恢复路径：网络错误重启拉流、媒体错误尝试重建解码；
+	// 恢复成功会再次触发 playing 事件 → 状态栏自动清掉叠加的错误片段
+	try {
+		if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
+		else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+	} catch (e) {
+		log(`自动恢复失败：${e && e.message}`);
+	}
+});
+
+const video = document.getElementById('video');
+hls.attachMedia(video);
+hls.loadSource(STREAM_URL);
+video.addEventListener('playing', () => {
+	playState = '▶️ 播放中';
+	lastFatal = ''; // 能播 = 已从错误中恢复，清掉叠加的红色错误片段
+	log('▶️ 播放中');
+	renderStatus();
+});
+video.addEventListener(
+	'click',
+	() => {
+		video.muted = false;
+	},
+	{ once: true },
+);
+
+setInterval(() => {
+	const est = hls.bandwidthEstimate ? Math.round(hls.bandwidthEstimate / 1000) : '?';
+	const mb = (n) => (n / 1048576).toFixed(1);
+	log(`⏱ 心跳 | Peer:${peerCount} | P2P块:${p2pChunks} | 累计收:${mb(downBytes)}MB 传:${upChunks}块/${mb(upBytes)}MB | 估算带宽:${est}kbps`);
+	renderStatus(); // 心跳顺带刷新状态栏数字，无事件时也保持新鲜
+}, 10000);
+
+// 深度调试（信令细节）：控制台执行 localStorage.debug = 'p2pml-core:*' 后刷新。
+// 注意：debug 输出走 console.debug，需把控制台日志级别调到「详细/Verbose」才可见；
+// ICE 直连/兜底分类不用开 debug，直接看面板里的 🧊「实际选路」行。

@@ -12,8 +12,8 @@
 
 | 复用来源 | 用到的地方 | 差异 |
 |---|---|---|
-| p2p/live.hls.js 主进程切片循环 | ingest/ffmpeg.js | 增加 spawn 异常兜底（缺 ffmpeg 不崩进程）；参数对齐当前生产规格（list 30） |
-| p2p/logger.js | core/logger.js | 改为可配置日志目录 |
+| p2p/live.hls.js 主进程切片循环 | lib/ffmpeg.js | 增加 spawn 异常兜底（缺 ffmpeg 不崩进程）；参数对齐当前生产规格（list 30） |
+| p2p/logger.js | lib/logger.js | 改为可配置日志目录 |
 | p2p/live.hls.js 的 nms+static 配置 | index.js | 去掉 cluster（家用机单进程足够，纪律 12.3 不过早抽象） |
 
 切片参数为**全系统红线**（与云端镜像假设严格一致）：2s 片 / epoch 序号 / list 30 /
@@ -28,11 +28,12 @@ home/                    # lab 的 workspace 成员（../package.json 声明）
 ├── (配置统一在 ../config.js：home 段——端口/流名/ffmpeg/HLS 参数)
 ├── package.json          # 本子项目依赖声明（node-media-server；安装统一在 lab 根）
 ├── start.bat             # 前台启动（调试用）
-├── ecosystem.config.js   # pm2 托管（生产用）
-├── core/logger.js        # 日志镜像落盘（按天滚动，保留 14 天）
-└── ingest/
+└── lib/                  # 除入口外的全部模块（与 seeder/lib 保持一致的组织方式）
+    ├── ecosystem.config.js # pm2 托管（生产用：pm2 start lib/ecosystem.config.js）
+    ├── logger.js         # 日志镜像落盘（按天滚动，保留 14 天）
     ├── ffmpeg.js         # FFmpeg 保活切片循环
-    └── hls-manager.js    # m3u8 轮询 → 分片窗口 diff（added/removed 事件）
+    ├── hls-manager.js    # m3u8 轮询 → 分片窗口 diff（added/removed 事件）
+    └── sync-manager.js   # 分片同步上云（先 ts 后 m3u8、单飞 FIFO、对账补传）
 ```
 
 运行时生成：`html/hls/<流名>/`（HLS 输出）、`logs/`（日志）。
@@ -48,7 +49,7 @@ home/                    # lab 的 workspace 成员（../package.json 声明）
    （无 OBS 时可用 FFmpeg 模拟推流：`ffmpeg -re -f lavfi -i testsrc=size=1280x720:rate=24 -f lavfi -i sine -c:v libx264 -preset veryfast -b:v 2000k -c:a aac -b:a 128k -g 48 -f flv rtmp://127.0.0.1:1935/live/jakEa6sUOi`）
 5. 验证切片：浏览器开 `http://127.0.0.1:8000/hls/jakEa6sUOi/index.m3u8` 出 `#EXTM3U`，
    且 `html/hls/jakEa6sUOi/` 持续新增 seg_*.ts、日志出现「新分片」；
-6. 生产托管：`pm2 start ecosystem.config.js`（开机自启可配 `pm2 startup`）。
+6. 生产托管：`pm2 start lib/ecosystem.config.js`（开机自启可配 `pm2 startup`）。
 
 ## 四、OBS 设置红线（与《P2P实现文档》§五一致）
 
@@ -64,6 +65,6 @@ home/                    # lab 的 workspace 成员（../package.json 声明）
 
 ## 六、后续里程碑挂载点（预留，本阶段不实现）
 
-- `sync/`：消费 ingest/hls-manager 的 added/removed 事件 → 上传云端镜像（先 ts 后 m3u8）；
+- `sync/`：消费 lib/hls-manager 的 added/removed 事件 → 上传云端镜像（先 ts 后 m3u8）；
 - `relay/`：RTMP 转推云端（老 FLV 页保活）；
 - `seeder/`：Node 原生 WebRTC 供片（M3，协议规格见 lab/protocol-research/WIRE-PROTOCOL.md）。

@@ -3,7 +3,7 @@
 //       跨域观众页（IIS:80 → nms:8000 拉切片）会被浏览器拦截。
 // 行为：把 app.use(cors()) 移到 static 挂载之前；幂等（已打补丁则跳过）；
 //       源码锚点不匹配时显式报错退出（nms 升级后需人工核对）。
-// 用法：node patches/patch-nms-cors.js（lab 根执行；npm install 后由 postinstall 自动触发）
+// 用法：node tools/patch-nms-cors.js（lab 根执行；npm install 后由 postinstall 自动触发）
 const fs = require("fs");
 const path = require("path");
 
