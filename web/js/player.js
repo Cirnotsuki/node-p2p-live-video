@@ -43,21 +43,14 @@ let lastFatal = ''; // 仅 fatal 错误后非空；恢复播放即清除
 // 错误以独立红色片段叠加，恢复播放后自动消失
 const renderStatus = () => {
 	const mood = lastFatal ? 'bad' : peerCount > 0 ? 'ok' : '';
-	// 三种延迟口径独立采集（M1-C-解答 Q2 §3.5）：互不混用，负值只出现在墙钟口径时不动播放逻辑
+	// 两种延迟口径独立采集：互不混用，负值不动播放逻辑
 	let lat = '--',
-		edgeLat = '--',
-		pdtLat = '--';
+		edgeLat = '--';
 	try {
 		if (hlsInstance) {
 			if (typeof hlsInstance.latency === 'number') lat = hlsInstance.latency.toFixed(1); // 口径1：hls.js 内部 latency
 			const b = video.buffered; // 口径2：媒体缓冲边缘与播放位置之差
 			if (b && b.length) edgeLat = (b.end(b.length - 1) - video.currentTime).toFixed(1);
-			const lvl = hlsInstance.levels && hlsInstance.levels[hlsInstance.currentLevel]; // 口径3：墙钟与 PDT 边缘之差
-			const frags = lvl && lvl.fragments;
-			const lastFrag = frags && frags[frags.length - 1];
-			if (lastFrag && lastFrag.programDateTime) {
-				pdtLat = ((Date.now() - (lastFrag.programDateTime.getTime() + (lastFrag.duration || 0) * 1000)) / 1000).toFixed(1);
-			}
 		}
 	} catch (e) {
 		/* 指标采集失败不影响状态栏 */
@@ -65,8 +58,9 @@ const renderStatus = () => {
 	document.getElementById('viewerCount').textContent = String(peerCount); // 左侧文字块 = 当前观众数（Peer 接入/断开监测）
 	const segTotal = httpSegBytes + p2pSegBytes;
 	const p2pPct = segTotal ? Math.round((p2pSegBytes / segTotal) * 100) : 0; // P2P 拉流占比 = p2p / (http + p2p)
+	const mb = (n) => (n / 1048576).toFixed(1);
 	statusEl.innerHTML =
-		`<span class="${mood}">${playState} | Peer:${peerCount} | P2P块:${p2pChunks}（${p2pPct}%） | 延迟:${lat}s（目标 ${syncCount * 2}s）| 边缘:${edgeLat}s | 墙钟:${pdtLat}s</span>` +
+		`<span class="${mood}">${playState} | Peer:${peerCount} | P2P块:${p2pChunks}（${p2pPct}%） | 延迟:${lat}s（目标 ${syncCount * 2}s）| 边缘:${edgeLat}s | 上传:${mb(upBytes)}MB/下载:${mb(downBytes)}MB</span>` +
 		(lastFatal ? ` <span class="bad">⚠️ ${lastFatal}</span>` : '');
 };
 
@@ -165,6 +159,18 @@ const video = document.getElementById('video');
 hls.attachMedia(video);
 hls.loadSource(STREAM_URL);
 
+// 默认有声播放：先尝试带声音起播（常访用户/带手势的加载会成功）；
+// 被浏览器自动播放策略拦截时降级为静音起播，页面任意点击/按键（含聊天发消息）即解除
+video.muted = false;
+const firstPlay = video.play();
+if (firstPlay) firstPlay.catch(() => {
+	video.muted = true;
+	video.play().catch(() => {});
+});
+const unmuteByGesture = () => { video.muted = false; };
+document.addEventListener('click', unmuteByGesture, { once: true });
+document.addEventListener('keydown', unmuteByGesture, { once: true });
+
 // 冷启动策略（与 autoStartLoad:false 配套）：先等 P2P 打洞再拉流——
 // 新观众不从服务器 HTTP 冷启动（省带宽），起播位置与在场观众咬合（P2P 命中率最高）；
 // 兜底：SWARM_WAIT_MS 内没有任何 Peer（swarm 空场/打洞全灭）也开始拉，不让观众黑屏。
@@ -185,13 +191,7 @@ video.addEventListener('playing', () => {
 	log('▶️ 播放中');
 	renderStatus();
 });
-video.addEventListener(
-	'click',
-	() => {
-		video.muted = false;
-	},
-	{ once: true },
-);
+// 静音解除已升级为页面级监听（见上方 unmuteByGesture：任意点击/按键解除）
 
 setInterval(() => {
 	const est = hls.bandwidthEstimate ? Math.round(hls.bandwidthEstimate / 1000) : '?';
