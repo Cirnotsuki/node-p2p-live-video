@@ -1,5 +1,5 @@
 {
-  "name": "livejs-lab",
+  "name": "node-p2p-live-video",
   "private": true,
   "description": "livejs P2P 改造实验区（M1~M4）。生产文件在 ../p2p/，本目录独立依赖树。",
   "workspaces": [
@@ -9,6 +9,8 @@
     "web"
   ],
   "scripts": {
+    "live": "npm run server && npm run tracker",
+    "cast": "npm run home && npm run seeder",
     "postinstall": "node tools/patch-nms-cors.js",
     "home": "npm start --workspace home",
     "seeder": "npm start --workspace seeder",
