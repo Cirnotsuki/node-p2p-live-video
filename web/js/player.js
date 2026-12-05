@@ -29,6 +29,7 @@ const log = (line) => {
 };
 
 let peerCount = 0;
+const onlinePeerIds = new Set(); // 在线对端去重（peerId）；排除 seeder（-PM0400-SEED 前缀）后 size 即观众数
 let p2pChunks = 0;
 let downBytes = 0,
 	upChunks = 0,
@@ -61,7 +62,7 @@ const renderStatus = () => {
 	} catch (e) {
 		/* 指标采集失败不影响状态栏 */
 	}
-	document.getElementById('viewerCount').textContent = String(peerCount + 1); // 左侧文字块 = 当前观众数（Peer 接入/断开监测）
+	document.getElementById('viewerCount').textContent = String(peerCount); // 左侧文字块 = 当前观众数（Peer 接入/断开监测）
 	const segTotal = httpSegBytes + p2pSegBytes;
 	const p2pPct = segTotal ? Math.round((p2pSegBytes / segTotal) * 100) : 0; // P2P 拉流占比 = p2p / (http + p2p)
 	statusEl.innerHTML =
@@ -101,13 +102,17 @@ const hls = new HlsWithP2P({
 		onHlsJsCreated(hlsInstance) {
 			const eng = hlsInstance.p2pEngine;
 			eng.addEventListener('onPeerConnect', (d) => {
-				peerCount++;
+				const id = d && d.peerId;
+				if (id && !String(id).startsWith('-PM0400-SEED')) onlinePeerIds.add(id); // 去重计数：重连/重试不再重复累加；seeder 不算观众
+				peerCount = onlinePeerIds.size;
 				log(`✅ Peer 连上：${JSON.stringify(d)}`);
 				renderStatus();
 				startPlayback('P2P 打洞就绪'); // 冷启动策略：首个 Peer 建立即拉流
 			});
 			eng.addEventListener('onPeerDisconnect', (d) => {
-				peerCount--;
+				const id = d && d.peerId;
+				if (id) onlinePeerIds.delete(id);
+				peerCount = onlinePeerIds.size;
 				log(`❌ Peer 断开：${JSON.stringify(d)}`);
 				renderStatus();
 			});
