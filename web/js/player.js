@@ -83,8 +83,8 @@ const hls = new HlsWithP2P({
 	backBufferLength: 180, // 回看缓冲 3 分钟，控内存
 	p2p: {
 		core: {
-			// 现阶段：公共 tracker + 公共 STUN；M2 切自建 ws://114.132.229.184:8100 时在此双写过渡
-			announceTrackers: ['wss://tracker.novage.com.ua', 'wss://tracker.openwebtorrent.com'],
+			// 双写过渡（M3 联调前提）：公共 + 自建 ws://114.132.229.184:8100；tracker 间 swarm 不互通，seeder 与观众须共有同一 tracker 才能互相发现；全面切自建后可移除公共条目
+			announceTrackers: ['wss://tracker.novage.com.ua', 'wss://tracker.openwebtorrent.com', 'ws://114.132.229.184:8100'],
 			rtcConfig: {
 				iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:19302' }],
 			},
