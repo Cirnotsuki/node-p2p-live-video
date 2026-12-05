@@ -29,3 +29,14 @@ s-err.txt
 .env
 npm-debug.log*
 
+
+# 测试临时输出
+h-out.txt
+h-err.txt
+s-out.txt
+s-err.txt
+
+# 系统杂项
+.DS_Store
+.env
+npm-debug.log*
