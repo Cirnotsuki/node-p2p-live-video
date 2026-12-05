@@ -1,10 +1,34 @@
-# web · 观众侧页面（实验室/PoC 用）
+# web · 观众端页面（IIS 站点根）
 
-> 生产观众页在 `../p2p/index.html`（线上运行，勿动）；本目录承载 PoC 与实验页面。
-> 约定（M0-解答.md P11 / 解答2 §7.2）：
-> - PoC 必须使用独立测试 swarm（`?swarm=poc-...`），禁止连接生产 swarm；
-> - PoC 信令：自建测试 tracker（上线后）或公共 tracker，Origin 白名单注意本目录的
->   `http://localhost:8080`；
-> - 页面通过任意静态服务打开（`npm run serve`），不要用 file:// 双击。
->
-> 待实现：跨网络 PoC 测试页（阶段 C，配合 lab/home 的 Seeder 验证）。
+> 观众端一体页：P2P 观影（hls.js + p2p-media-loader，指向云端新服务镜像源）+ 聊天室（打 koa3 聊天 API，与生产语义一致）。
+> 部署：服务器上把 IIS 站点根定位到本目录即可（`web.config` 已含默认文档与 .m3u8/.ts MIME）。
+
+## 数据源
+
+| 用途 | 地址 | 说明 |
+|---|---|---|
+| 视频流（m3u8/切片） | `http://114.132.229.184:3000/mirror/hls/jakEa6sUOi/index.m3u8` | 云端新服务镜像静态（ACAO=* 已开） |
+| 聊天 API | `http://114.132.229.184:3000`（/submit、/messages） | koa3，与生产语义一致 |
+| P2P 信令 | 公共 tracker（novage / openwebtorrent） | M2 切自建 `ws://114.132.229.184:8100`（代码内已留双写注释位） |
+| STUN | Google + Cloudflare | 出站打洞，无入站端口 |
+
+## URL 参数（均可覆盖默认值）
+
+- `?src=<m3u8地址>` —— 换流
+- `?swarm=<swarmId>` —— 换 swarm（**测试务必用隔离值**如 local-test，禁连生产 swarm）
+- `?api=<聊天API基址>` —— 换聊天后端
+
+## 本地预览（不经 IIS）
+
+```powershell
+npm run web        # 或 node serve.js（默认 8080）
+```
+
+浏览器开 `http://localhost:8080/`。注意：本目录**不要**用 file:// 双击打开（import map 与跨域都会失效）。
+
+## 已知行为
+
+- 自动播放为静音起播（浏览器策略），点击画面取消静音
+- fatal 网络错误自动 `startLoad` 恢复；媒体错误自动 `recoverMediaError`
+- 状态栏每 2 秒刷新：播放中 ｜ Peer 数 ｜ P2P 块数（红色片段为错误，恢复后自动清除）
+- 聊天消息做了 HTML 转义（修复生产版未转义的 XSS 隐患）

@@ -1,8 +1,307 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
-<head><meta charset="UTF-8"><title>web · 占位页</title></head>
-<body style="font-family:system-ui;padding:2rem">
-  <h3>lab/web 占位页</h3>
-  <p>PoC 测试页将在阶段 C 落在这里（独立测试 swarm，见 M0-解答.md P11）。</p>
+<head>
+<meta charset="UTF-8">
+<title>塔克蕾电影院 · P2P 观影</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+  body{margin:0;font-family:system-ui,"Microsoft YaHei",sans-serif;background:#111;color:#ddd}
+  #container{display:grid;grid-template-columns:68% 1fr;grid-template-rows:minmax(300px,52vh) 1fr;gap:8px;height:100vh;padding:8px;box-sizing:border-box}
+  .left{display:flex;flex-direction:column;gap:8px;min-height:0;grid-row:1 / span 2}
+  .player{height:52vh;background:#000}
+  video{width:100%;height:100%;background:#000}
+  #statusbar{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 10px;font-size:13px;background:#1b1b1b;min-height:1.4em}
+  #status{flex:1;white-space:pre-wrap}
+  #statsToggle{background:#333;color:#ccc;border:1px solid #555;padding:2px 10px;cursor:pointer;font-size:12px;flex:none}
+  #container.stats-collapsed{grid-template-rows:minmax(300px,52vh) auto}
+  .stats-collapsed .player{flex:1}
+  #stats.collapsed{display:none}
+  #stats{flex:1;min-height:0;overflow-y:auto;white-space:pre-wrap;font-size:12px;background:#1b1b1b;padding:8px;margin:0}
+  .ok{color:#7c7}.bad{color:#d77}
+  #chat{display:flex;flex-direction:column;min-height:0;grid-column:2;grid-row:1 / span 2;background:#161616;border:1px solid #333}
+  #messageList{flex:1;overflow-y:auto;padding:6px 10px;font-size:14px}
+  .message{margin-bottom:6px;word-break:break-all;line-height:1.45}
+  .message strong{color:#7cc7ff;margin-right:8px}
+  .message .dt{color:#888;font-size:12px;margin-left:8px}
+  .form-group{display:flex;gap:6px;padding:8px 6px}
+  .form-group input{flex:1;min-width:0;height:2.2rem;background:#222;color:#ddd;border:1px solid #444;padding:0 8px}
+  .form-group #uname{flex:0 0 7rem}
+  .form-group button{height:2.4rem;padding:0 16px;background:#2d6cdf;color:#fff;border:0;cursor:pointer}
+  @media (max-width:1023px){
+    #container{grid-template-columns:1fr;grid-template-rows:auto auto auto auto;height:auto}
+    .left{grid-row:auto}
+    #chat{grid-column:1;grid-row:auto;height:60vh}
+  }
+</style>
+</head>
+<body>
+<div id="container">
+  <div class="left">
+    <div class="player"><video id="video" controls autoplay muted playsinline></video></div>
+    <div id="statusbar"><span id="status">初始化…</span><button id="statsToggle">日志 ▲</button></div>
+    <pre id="stats"></pre>
+  </div>
+  <div id="chat">
+    <div id="messageList"></div>
+    <div class="form-group">
+      <input id="uname" placeholder="名字" maxlength="20">
+      <input id="text" placeholder="说点什么…（回车发送）" maxlength="200">
+      <button id="sendBtn">发送</button>
+    </div>
+  </div>
+</div>
+
+<script>
+    // ICE 选路观测（经典脚本，必须在 p2pml 模块之前安装：p2pml 在模块求值时
+    // 捕获 window.RTCPeerConnection 引用，装晚了就拦不到）。
+    // host=同局域网直连；srflx=STUN 打洞直连；relay=TURN 中继（本架构不应出现）。
+    // 结论行进 window.__iceLog，由下方模块脚本轮询搬进面板，🧊 行即「直连/兜底」分类依据。
+    (function () {
+      const NativePC = window.RTCPeerConnection;
+      if (!NativePC) return;
+      window.__iceLog = [];
+      const ice = (line) => { window.__iceLog.push(line); console.log("🧊 " + line); };
+      const pcWrapper = function (...args) {
+        const pc = new NativePC(...args);
+        pc.addEventListener("connectionstatechange", async () => {
+          if (pc.connectionState !== "connected") return;
+          ice("连接建立，读取实际选路…");
+          // 选路对识别：优先取 nominated/selected；拿不到就取有流量（bytes>0）的最大者——
+          // 真正承载媒体流量的那对就是活跃选路。个别浏览器标注时机不同，轮询重试兜底。
+          const pick = (stats) => {
+            let pair = null, busy = null;
+            stats.forEach((r) => {
+              if (r.type !== "candidate-pair" || r.state !== "succeeded") return;
+              if (r.nominated || r.selected) pair = pair || r;
+              const bytes = (r.bytesReceived || 0) + (r.bytesSent || 0);
+              if (bytes > 0 && (!busy || bytes > (busy.bytesReceived || 0) + (busy.bytesSent || 0))) busy = r;
+            });
+            return pair || busy;
+          };
+          try {
+            for (let i = 0; i < 15; i++) {
+              const stats = await pc.getStats();
+              const pair = pick(stats);
+              if (pair) {
+                const cands = {};
+                stats.forEach((r) => {
+                  if (r.type === "local-candidate" || r.type === "remote-candidate") cands[r.id] = r;
+                });
+                const t = (id) => (cands[id] ? cands[id].candidateType : "?");
+                const local = t(pair.localCandidateId), remote = t(pair.remoteCandidateId);
+                const verdict =
+                  local === "relay" || remote === "relay" ? "⚠️ 中继（本架构不应出现）"
+                  : local === "host" || remote === "host" ? "同网直连" : "打洞直连";
+                ice(`实际选路：本地=${local} 远端=${remote} → ${verdict}`);
+                return;
+              }
+              await new Promise((r) => setTimeout(r, 2000));
+            }
+            ice("30 秒内未找到 succeeded 候选者对");
+          } catch {}
+        });
+        return pc;
+      };
+      pcWrapper.prototype = NativePC.prototype;
+      Object.assign(pcWrapper, NativePC);
+      window.RTCPeerConnection = pcWrapper;
+    })();
+</script>
+
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
+<script type="importmap">
+{
+  "imports": {
+    "p2p-media-loader-core": "https://cdn.jsdelivr.net/npm/p2p-media-loader-core@^4/dist/p2p-media-loader-core.es.min.js",
+    "p2p-media-loader-hlsjs": "https://cdn.jsdelivr.net/npm/p2p-media-loader-hlsjs@^4/dist/p2p-media-loader-hlsjs.es.min.js"
+  }
+}
+</script>
+<script type="module">
+    import { HlsJsP2PEngine } from "p2p-media-loader-hlsjs";
+
+    // ★ 默认指向云端新服务的镜像源；URL 参数可覆盖（不动代码）：
+    //   ?src=<m3u8地址>  ?swarm=<swarmId>  ?api=<聊天API基址>
+    // 本地/临时测试务必换 swarm（如 local-test），避免与公网 swarm 串包（红线 5.3）
+    const q = new URLSearchParams(location.search);
+    const API_BASE = (q.get("api") || "http://114.132.229.184:3000").replace(/\/$/, "");
+    const STREAM_URL = q.get("src") || "http://114.132.229.184:3000/mirror/hls/jakEa6sUOi/index.m3u8";
+    const SWARM_ID = q.get("swarm") || "livejs-p2p-v1";
+    const syncCount = 10 + Math.floor(Math.random() * 8); // 本端错位目标（片数 × 2s ≈ 20~34s 延迟）
+    let hlsInstance = null; // 延迟显示用引用（renderStatus 可能在实例创建前被定时器调用）
+
+    const statsEl = document.getElementById("stats");
+    document.getElementById("statsToggle").addEventListener("click", () => {
+      const collapsed = statsEl.classList.toggle("collapsed");
+      document.getElementById("container").classList.toggle("stats-collapsed", collapsed);
+      document.getElementById("statsToggle").textContent = collapsed ? "日志 ▼" : "日志 ▲";
+    });
+    const statusEl = document.getElementById("status");
+    const log = (line) => {
+      const t = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+      statsEl.textContent += `[${t}] ${line}\n`;
+      statsEl.scrollTop = statsEl.scrollHeight;
+    };
+
+    let peerCount = 0;
+    let p2pChunks = 0;
+    let downBytes = 0, upChunks = 0, upBytes = 0; // P2P 收/传累计（字节）
+    let playState = "初始化…";
+    let lastFatal = ""; // 仅 fatal 错误后非空；恢复播放即清除
+
+    // 状态栏始终渲染「综合当前状态」，任何单条日志都不整体覆盖它；
+    // 错误以独立红色片段叠加，恢复播放后自动消失
+    const renderStatus = () => {
+      const mood = lastFatal ? "bad" : peerCount > 0 ? "ok" : "";
+      const lat = hlsInstance && typeof hlsInstance.latency === "number" ? hlsInstance.latency.toFixed(1) : "--";
+      statusEl.innerHTML =
+        `<span class="${mood}">${playState} | Peer:${peerCount} | P2P块:${p2pChunks} | 延迟:${lat}s（目标 ${syncCount * 2}s）</span>` +
+        (lastFatal ? ` <span class="bad">⚠️ ${lastFatal}</span>` : "");
+    };
+
+    // 把 ICE 观测器（上方经典脚本）的 🧊 行搬进面板
+    let iceFlushed = 0;
+    setInterval(() => {
+      const iceQ = window.__iceLog || [];
+      if (iceQ.length > iceFlushed) {
+        iceQ.slice(iceFlushed).forEach((l) => log(`🧊 ${l}`));
+        iceFlushed = iceQ.length;
+      }
+      renderStatus(); // 每 2 秒顺带刷新延迟/Peer/块数
+    }, 2000);
+
+    const HlsWithP2P = HlsJsP2PEngine.injectMixin(window.Hls);
+    const hls = new HlsWithP2P({
+      // 延迟换容量（产品决策 2026-12-05）：每端随机落后边缘 10~17 片（20~34 秒）——
+      // 拉流位置彼此错开，直播边缘的 HTTP 竞争转化为彼此缓冲区的 P2P 供给（命中率来源）
+      liveSyncDurationCount: syncCount, // 每端随机 10~17 片（20~34 秒），彼此错开
+      liveMaxLatencyDurationCount: 40, // 滞后超 80 秒强制追边，防漂移失控
+      maxBufferLength: 20, // 前向缓冲 20 秒，降卡顿
+      backBufferLength: 180, // 回看缓冲 3 分钟，控内存
+      p2p: {
+        core: {
+          // 现阶段：公共 tracker + 公共 STUN；M2 切自建 ws://114.132.229.184:8100 时在此双写过渡
+          announceTrackers: [
+            "wss://tracker.novage.com.ua",
+            "wss://tracker.openwebtorrent.com",
+          ],
+          rtcConfig: {
+            iceServers: [
+              { urls: "stun:stun.l.google.com:19302" },
+              { urls: "stun:stun.cloudflare.com:19302" },
+            ],
+          },
+          swarmId: SWARM_ID,
+        },
+        onHlsJsCreated(hlsInstance) {
+          const eng = hlsInstance.p2pEngine;
+          eng.addEventListener("onPeerConnect", (d) => {
+            peerCount++; log(`✅ Peer 连上：${JSON.stringify(d)}`); renderStatus();
+          });
+          eng.addEventListener("onPeerDisconnect", (d) => {
+            peerCount--; log(`❌ Peer 断开：${JSON.stringify(d)}`); renderStatus();
+          });
+          // 数据块事件只累加不打日志（逐块打印会每秒刷上百行），
+          // 累计值在心跳里统一汇报；分片完成/错误逐条记录（downloadSource 是命中率统计来源）
+          eng.addEventListener("onChunkDownloaded", (d) => {
+            p2pChunks++;
+            downBytes += typeof d === "number" ? d : (d && d.bytes) || 0;
+          });
+          eng.addEventListener("onChunkUploaded", (d) => {
+            upChunks++;
+            upBytes += typeof d === "number" ? d : (d && d.bytes) || 0;
+          });
+          eng.addEventListener("onSegmentLoaded", (d) => {
+            const s = d && d.segment ? d.segment : {};
+            log(`分片完成 seg_${s.externalId}：${(d.downloadSource || "?").toUpperCase()}（${((d.bytesLength || 0) / 1048576).toFixed(2)}MB）`);
+          });
+          eng.addEventListener("onSegmentError", (d) => {
+            log(`⚠️ 分片错误：${JSON.stringify(d)}`);
+          });
+        },
+      },
+    });
+
+    hlsInstance = hls; // 挂引用：renderStatus 每 2 秒读取延迟
+    hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      playState = "m3u8 已解析";
+      log("✅ m3u8 解析成功");
+      renderStatus();
+    });
+    hls.on(Hls.Events.ERROR, (_evt, data) => {
+      log(`播放错误(${data.type}): ${data.details}${data.fatal ? " [fatal]" : ""}`);
+      if (!data.fatal) return;
+      lastFatal = `${data.type}: ${data.details}`;
+      renderStatus();
+      // hls.js 官方恢复路径：网络错误重启拉流、媒体错误尝试重建解码；
+      // 恢复成功会再次触发 playing 事件 → 状态栏自动清掉叠加的错误片段
+      try {
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
+        else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+      } catch (e) {
+        log(`自动恢复失败：${e && e.message}`);
+      }
+    });
+
+    const video = document.getElementById("video");
+    hls.attachMedia(video);
+    hls.loadSource(STREAM_URL);
+    video.addEventListener("playing", () => {
+      playState = "▶️ 播放中";
+      lastFatal = ""; // 能播 = 已从错误中恢复，清掉叠加的红色错误片段
+      log("▶️ 播放中");
+      renderStatus();
+    });
+    video.addEventListener("click", () => { video.muted = false; }, { once: true });
+
+    setInterval(() => {
+      const est = hls.bandwidthEstimate ? Math.round(hls.bandwidthEstimate / 1000) : "?";
+      const mb = (n) => (n / 1048576).toFixed(1);
+      log(`⏱ 心跳 | Peer:${peerCount} | P2P块:${p2pChunks} | 累计收:${mb(downBytes)}MB 传:${upChunks}块/${mb(upBytes)}MB | 估算带宽:${est}kbps`);
+      renderStatus(); // 心跳顺带刷新状态栏数字，无事件时也保持新鲜
+    }, 10000);
+
+    // ---- 聊天（API 与生产 koa 完全兼容；消息 HTML 转义防注入）----
+    const unameEl = document.getElementById("uname");
+    const textEl = document.getElementById("text");
+    const listEl = document.getElementById("messageList");
+    unameEl.value = localStorage.getItem("uname") || "陆仁佳";
+    unameEl.addEventListener("blur", () => localStorage.setItem("uname", unameEl.value.trim()));
+
+    function esc(s) { const d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
+    function fmt(ms) { const d = new Date(ms); return d.toLocaleString("zh-CN", { hour12: false }); }
+
+    async function loadMessages() {
+      const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+      try {
+        const res = await fetch(`${API_BASE}/messages?timestamp=${midnight.getTime()}`);
+        const msgs = await res.json();
+        listEl.innerHTML = msgs.map((m) =>
+          `<div class="message"><strong>${esc(m.uname)}</strong><span class="dt">${fmt(m.datetime)}</span><div>${esc(m.text)}</div></div>`
+        ).join("") || '<p style="color:#888">今天还没有消息</p>';
+        listEl.scrollTop = listEl.scrollHeight;
+      } catch (e) { /* 聊天失败不影响观影 */ }
+    }
+    async function sendText() {
+      const text = textEl.value.trim();
+      const uname = unameEl.value.trim();
+      if (!uname || !text) return;
+      try {
+        const res = await fetch(`${API_BASE}/submit`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ uname, text }),
+        });
+        if (res.ok) { textEl.value = ""; loadMessages(); }
+      } catch (e) { /* 下次再发 */ }
+    }
+    document.getElementById("sendBtn").addEventListener("click", sendText);
+    textEl.addEventListener("keydown", (e) => { if (e.key === "Enter") sendText(); });
+    loadMessages();
+    setInterval(loadMessages, 1000);
+
+    // 深度调试（信令细节）：控制台执行 localStorage.debug = 'p2pml-core:*' 后刷新。
+    // 注意：debug 输出走 console.debug，需把控制台日志级别调到「详细/Verbose」才可见；
+    // ICE 直连/兜底分类不用开 debug，直接看面板里的 🧊「实际选路」行。
+</script>
 </body>
 </html>
