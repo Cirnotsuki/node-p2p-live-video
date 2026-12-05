@@ -4,6 +4,7 @@ node_modules/
 # home 运行产物：本地切片输出与日志
 home/html/*
 home/logs/*
+home/data/
 
 # server 运行产物：聊天数据与同步镜像
 server/data/
@@ -17,18 +18,6 @@ protocol-research/*.tgz
 protocol-research/p2pml-core.js
 
 config.js
-
-# 测试临时输出
-h-out.txt
-h-err.txt
-s-out.txt
-s-err.txt
-
-# 系统杂项
-.DS_Store
-.env
-npm-debug.log*
-
 
 # 测试临时输出
 h-out.txt

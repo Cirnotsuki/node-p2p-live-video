@@ -16,6 +16,10 @@ const app = new Koa();
 
 // 与生产一致：开发期全源放行（注意 origin=* 时不可带 credentials）
 app.use(cors({ origin: '*', credentials: false }));
+
+// 镜像静态服务（M1-C 切换前提）：观众端 HTTP 兜底源（自带 .m3u8/.ts MIME + ACAO）
+const { createMirrorStatic } = require('./mirror-static');
+app.use(createMirrorStatic({ mirrorDir: path.resolve(__dirname, CFG.sync.mirrorDir) }));
 app.use(bodyParser({ enableJson: true, enableForm: false, enableText: false }));
 
 app.use(async (ctx, next) => {
