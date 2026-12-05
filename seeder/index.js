@@ -101,10 +101,10 @@ const iceServers = sc.iceServers || [{ urls: 'stun:stun.l.google.com:19302' }];
 				peerId,
 				log: (m) => console.log(`[in-${offerId.slice(-4)}] ${m}`),
 			});
-			attachSession(made.session, `in-${offerId.slice(-4)}`);
-			if (!tracker.sendAnswer(from, offerId, made.sdp)) {
-				made.session.destroy('tracker 不可用');
-			}
+			// answer 立即回（offer 5s 超时，不等通道）；会话在浏览器侧 ondatachannel 后异步就绪
+			if (!tracker.sendAnswer(from, offerId, made.sdp)) return;
+			const session = await made.waitSession();
+			attachSession(session, `in-${offerId.slice(-4)}`);
 		} catch (e) {
 			console.error(`[seeder] 应答 offer 失败：${e.message}`);
 		}

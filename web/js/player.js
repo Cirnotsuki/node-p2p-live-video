@@ -33,6 +33,8 @@ let p2pChunks = 0;
 let downBytes = 0,
 	upChunks = 0,
 	upBytes = 0; // P2P 收/传累计（字节）
+let httpSegBytes = 0,
+	p2pSegBytes = 0; // 分片字节分源统计（P2P 占比 = p2pSegBytes / (httpSegBytes + p2pSegBytes)）
 let playState = '初始化…';
 let lastFatal = ''; // 仅 fatal 错误后非空；恢复播放即清除
 
@@ -60,8 +62,10 @@ const renderStatus = () => {
 		/* 指标采集失败不影响状态栏 */
 	}
 	document.getElementById('viewerCount').textContent = String(peerCount + 1); // 左侧文字块 = 当前观众数（Peer 接入/断开监测）
+	const segTotal = httpSegBytes + p2pSegBytes;
+	const p2pPct = segTotal ? Math.round((p2pSegBytes / segTotal) * 100) : 0; // P2P 拉流占比 = p2p / (http + p2p)
 	statusEl.innerHTML =
-		`<span class="${mood}">${playState} | Peer:${peerCount} | P2P块:${p2pChunks} | 延迟:${lat}s（目标 ${syncCount * 2}s）| 边缘:${edgeLat}s | 墙钟:${pdtLat}s</span>` +
+		`<span class="${mood}">${playState} | Peer:${peerCount} | P2P块:${p2pChunks}（${p2pPct}%） | 延迟:${lat}s（目标 ${syncCount * 2}s）| 边缘:${edgeLat}s | 墙钟:${pdtLat}s</span>` +
 		(lastFatal ? ` <span class="bad">⚠️ ${lastFatal}</span>` : '');
 };
 
@@ -80,9 +84,10 @@ const HlsWithP2P = HlsJsP2PEngine.injectMixin(window.Hls);
 const hls = new HlsWithP2P({
 	// 延迟换容量（产品决策 2026-12-05）：每端随机落后边缘 10~17 片（20~34 秒）——
 	// 拉流位置彼此错开，直播边缘的 HTTP 竞争转化为彼此缓冲区的 P2P 供给（命中率来源）
+	autoStartLoad: false, // 冷启动策略：先等 P2P 打洞（与在场观众建联）再拉流，不从服务器 HTTP 冷启动
 	liveSyncDurationCount: syncCount, // 每端随机 10~17 片（20~34 秒），彼此错开
 	liveMaxLatencyDurationCount: 40, // 滞后超 80 秒强制追边，防漂移失控
-	maxBufferLength: 20, // 前向缓冲 20 秒，降卡顿
+	maxBufferLength: 40, // 前向缓冲 40 秒（加深抗 stall：多人 HTTP 全量时服务器带宽是瓶颈，缓冲越深越扛抖动）
 	backBufferLength: 180, // 回看缓冲 3 分钟，控内存
 	p2p: {
 		core: {
@@ -99,6 +104,7 @@ const hls = new HlsWithP2P({
 				peerCount++;
 				log(`✅ Peer 连上：${JSON.stringify(d)}`);
 				renderStatus();
+				startPlayback('P2P 打洞就绪'); // 冷启动策略：首个 Peer 建立即拉流
 			});
 			eng.addEventListener('onPeerDisconnect', (d) => {
 				peerCount--;
@@ -117,7 +123,10 @@ const hls = new HlsWithP2P({
 			});
 			eng.addEventListener('onSegmentLoaded', (d) => {
 				const s = d && d.segment ? d.segment : {};
-				log(`分片完成 seg_${s.externalId}：${(d.downloadSource || '?').toUpperCase()}（${((d.bytesLength || 0) / 1048576).toFixed(2)}MB）`);
+				const bytes = d.bytesLength || 0;
+				if ((d.downloadSource || '').toLowerCase() === 'p2p') p2pSegBytes += bytes;
+				else httpSegBytes += bytes; // 分源统计：P2P 占比 = p2p / (http + p2p)
+				log(`分片完成 seg_${s.externalId}：${(d.downloadSource || '?').toUpperCase()}（${(bytes / 1048576).toFixed(2)}MB）`);
 			});
 			eng.addEventListener('onSegmentError', (d) => {
 				log(`⚠️ 分片错误：${JSON.stringify(d)}`);
@@ -150,6 +159,21 @@ hls.on(Hls.Events.ERROR, (_evt, data) => {
 const video = document.getElementById('video');
 hls.attachMedia(video);
 hls.loadSource(STREAM_URL);
+
+// 冷启动策略（与 autoStartLoad:false 配套）：先等 P2P 打洞再拉流——
+// 新观众不从服务器 HTTP 冷启动（省带宽），起播位置与在场观众咬合（P2P 命中率最高）；
+// 兜底：SWARM_WAIT_MS 内没有任何 Peer（swarm 空场/打洞全灭）也开始拉，不让观众黑屏。
+const SWARM_WAIT_MS = 10000;
+let playbackStarted = false;
+function startPlayback(reason) {
+	if (playbackStarted) return;
+	playbackStarted = true;
+	playState = '开始拉流';
+	log(`▶️ 开始拉流（${reason}）`);
+	renderStatus();
+	hls.startLoad();
+}
+setTimeout(() => startPlayback(`打洞等待 ${SWARM_WAIT_MS / 1000}s 超时兜底`), SWARM_WAIT_MS);
 video.addEventListener('playing', () => {
 	playState = '▶️ 播放中';
 	lastFatal = ''; // 能播 = 已从错误中恢复，清掉叠加的红色错误片段
@@ -174,3 +198,27 @@ setInterval(() => {
 // 深度调试（信令细节）：控制台执行 localStorage.debug = 'p2pml-core:*' 后刷新。
 // 注意：debug 输出走 console.debug，需把控制台日志级别调到「详细/Verbose」才可见；
 // ICE 直连/兜底分类不用开 debug，直接看面板里的 🧊「实际选路」行。
+
+// 延迟看门狗（保底自愈）：落后超限且播放停滞时强制跳回直播边缘——
+// hls.js 内建追边（liveMaxLatencyDurationCount）在频繁 bufferStalledError 干扰下会失灵，这是它的兜底。
+// 语义：落后 ≥60s 且播放停滞 >3s ⇒ 跳边缘（直播可接受跳变，换取回到目标延迟）；
+//       落后 ≥90s 即使在播也强制跳（追不上的延迟没有意义）。
+let wdLastTime = -1;
+let wdLastMoveAt = Date.now();
+setInterval(() => {
+	if (!hlsInstance || !video) return;
+	if (video.currentTime !== wdLastTime) {
+		wdLastTime = video.currentTime;
+		wdLastMoveAt = Date.now();
+	}
+	const stuckMs = Date.now() - wdLastMoveAt;
+	const lat = typeof hlsInstance.latency === 'number' ? hlsInstance.latency : 0;
+	if (lat >= 60 && (stuckMs > 3000 || lat >= 90)) {
+		const target = hlsInstance.liveSyncPosition;
+		if (typeof target === 'number' && isFinite(target)) {
+			log(`⏩ 延迟看门狗：落后 ${lat.toFixed(0)}s（停滞 ${Math.round(stuckMs / 1000)}s），跳回直播边缘`);
+			try { video.currentTime = target; } catch (e) { /* 忽略 */ }
+			wdLastMoveAt = Date.now();
+		}
+	}
+}, 2000);

@@ -59,8 +59,15 @@ class PeerSession {
 			},
 		};
 		this.protocol = new PeerProtocol(dc, { webRtcMaxMessageSize: 65535, streamType: 'main', infoHash }, eventHandlers, eventTarget, peerId);
+		// ICE/连接状态打点（打洞失败定位：停在 checking=NAT 不通；connected 但 DC 不开=另一层）
+		pc.oniceconnectionstatechange = () => this.log(`ICE 状态: ${pc.iceConnectionState}`);
+		pc.onconnectionstatechange = () => {
+			this.log(`连接状态: ${pc.connectionState}`);
+			if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') this.destroy(`连接 ${pc.connectionState}`);
+		};
 		dc.addEventListener('close', () => this.destroy('通道关闭'));
 		dc.addEventListener('open', () => {
+			this.log('DataChannel 已打开');
 			this.announceLoaded().catch(() => {});
 		});
 	}

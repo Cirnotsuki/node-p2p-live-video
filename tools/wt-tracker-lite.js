@@ -232,6 +232,7 @@ function onAnnounce(conn, msg) {
   const peerId = msg.peer_id;
   if (!infoHash || !peerId) return;
   stats.announces++;
+  console.log(`[tracker] announce peer=${peerId} offers=${Array.isArray(msg.offers) ? msg.offers.length : 0} answer=${msg.answer ? 1 : 0} to=${msg.to_peer_id || '-'} event=${msg.event || '-'}`);
 
   if (msg.event === 'stopped') {
     dropPeer(peerId);
@@ -252,6 +253,7 @@ function onAnnounce(conn, msg) {
       if (!target) break; // 没有对端可分，剩余 offer 丢弃（与 wt-tracker 一致）
       target.conn.sendJSON({ action: 'announce', info_hash: infoHash, peer_id: peerId, offer_id: o.offer_id, offer: o.offer });
       stats.offersRelayed++;
+      console.log(`[tracker] relay offer ${o.offer_id} -> ${target.peerId}`);
     }
   }
 
@@ -259,6 +261,7 @@ function onAnnounce(conn, msg) {
   if (msg.answer && msg.to_peer_id && msg.offer_id) {
     sendTo(msg.to_peer_id, { action: 'announce', info_hash: infoHash, peer_id: peerId, offer_id: msg.offer_id, answer: msg.answer });
     stats.answersRelayed++;
+    console.log(`[tracker] relay answer ${msg.offer_id} -> ${msg.to_peer_id}`);
   }
 
   conn.sendJSON({
