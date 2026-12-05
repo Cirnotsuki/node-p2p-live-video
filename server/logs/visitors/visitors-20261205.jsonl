@@ -1,1 +1,5 @@
 {"ts":"2026-12-05 19:14:44","type":"connect","ip":"::ffff:127.0.0.1","ua":"curl/8.13.0","method":"GET","path":"/health","status":200,"ms":12}
+{"ts":"2026-12-05 21:46:47","type":"connect","ip":"::ffff:127.0.0.1","ua":"curl/8.13.0","method":"GET","path":"/mirror/hls/test-key/index.m3u8","status":404,"ms":2}
+{"ts":"2026-12-05 21:47:00","type":"connect","ip":"::ffff:127.0.0.1","ua":"curl/8.13.0","method":"GET","path":"/mirror/hls/test-key/index.m3u8","status":404,"ms":2}
+{"ts":"2026-12-05 21:47:39","type":"connect","ip":"::ffff:127.0.0.1","ua":"curl/8.13.0","method":"GET","path":"/mirror/hls/test-key/index.m3u8","status":200,"ms":2}
+{"ts":"2026-12-05 21:48:08","type":"connect","ip":"::ffff:127.0.0.1","ua":"curl/8.13.0","method":"GET","path":"/mirror/hls/test-key/index.m3u8","status":200,"ms":2}

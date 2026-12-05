@@ -23,17 +23,39 @@ const SEG_FILE_RE = /^seg_\d+\.ts$/i;
 function createMirrorStatic({ mirrorDir }) {
   const root = path.resolve(mirrorDir);
 
-  // 动态生成播放列表：扫描流目录现有 seg_*.ts，按纪元排序拼装
+  // 动态生成播放列表（连续纪元段规则，修两个实战病根）：
+  //   1. ffmpeg 片长 1.7~2.0s ⇒ 分片纪元跳号是常态；若 MEDIA-SEQUENCE=最老文件纪元，
+  //      则 hls.js 的 sn=位置序号 ≠ 文件纪元 ⇒ 观众 P2P 请求的 externalId 与 seeder 文件名错位（供片全落空）。
+  //      ⇒ 改为：以「最新分片纪元」为终点向回取最长连续段（跳号处截断），段内 sn = MEDIA-SEQUENCE + 下标 = 纪元；
+  //      跳号旧片（如重启后对账补传的历史片）永不进列表 ⇒ 补传不会把列表拉回退。
+  //   2. 补传插入更老文件会让 MEDIA-SEQUENCE 倒退 ⇒ hls.js 判直播列表回退而停摆。
+  //      ⇒ MEDIA-SEQUENCE 单调钳制（进程内 floor）：任何情况不倒退。
+  //   - 段长上限 90 片（180s），列表长度稳定，观众起播延迟回到 20~34s 设计区间。
+  const PLAYLIST_MAX_SEGMENTS = 90;
+  let mediaSeqFloor = 0;
   async function generatePlaylist(streamName) {
     const dir = path.join(root, streamName);
     const files = await fs.readdir(dir).catch(() => []);
-    const segs = files.filter((f) => SEG_FILE_RE.test(f)).sort();
+    const byEpoch = new Map();
+    for (const f of files) {
+      const m = /^seg_(\d+)\.ts$/i.exec(f);
+      if (m) byEpoch.set(Number(m[1]), f);
+    }
+    if (!byEpoch.size) return null;
+    const newest = Math.max(...byEpoch.keys());
+    const segs = [];
+    for (let e = newest; byEpoch.has(e) && segs.length < PLAYLIST_MAX_SEGMENTS; e--) {
+      segs.unshift(byEpoch.get(e));
+    }
     if (!segs.length) return null;
-    const firstEpoch = parseInt(segs[0].replace(/^seg_/i, '').replace(/\.ts$/i, ''), 10);
+    const firstEpoch = Number(segs[0].replace(/^seg_/i, '').replace(/\.ts$/i, ''));
+    let mediaSeq = firstEpoch;
+    if (mediaSeq < mediaSeqFloor) mediaSeq = mediaSeqFloor; // 钳制：段首早于历史水位时抬高（此刻 sn≠纪元，观众重连后自动重新对齐）
+    mediaSeqFloor = Math.max(mediaSeqFloor, mediaSeq); // floor = 历史段首：段首不变+尾部追加是合法直播滚动
     let body = '#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:3\n#EXT-X-INDEPENDENT-SEGMENTS\n';
-    body += `#EXT-X-MEDIA-SEQUENCE:${firstEpoch}\n`;
+    body += `#EXT-X-MEDIA-SEQUENCE:${mediaSeq}\n`;
     for (const f of segs) {
-      const ep = parseInt(f.replace(/^seg_/i, '').replace(/\.ts$/i, ''), 10);
+      const ep = Number(f.replace(/^seg_/i, '').replace(/\.ts$/i, ''));
       body += `#EXT-X-PROGRAM-DATE-TIME:${new Date(ep * 1000).toISOString()}\n`;
       body += `#EXTINF:2.0,\n${f}\n`;
     }
