@@ -1,0 +1,13 @@
+{
+  "name": "home-origin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "家宽源站（阶段一：本地收流+切片）。同步/转推/Seeder 由后续里程碑挂载。",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "node-media-server": "^4.2.2"
+  }
+}

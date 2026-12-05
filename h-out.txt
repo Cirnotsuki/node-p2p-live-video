@@ -1,0 +1,70 @@
+
+> start:home
+> npm start --workspace home
+
+
+> home-origin@0.1.0 start
+> node index.js
+
+[hls] 分片窗口观测启动（1000ms 轮询 X:\@DS 开发\livejs\lab\home\html\hls\jakEa6sUOi\index.m3u8）
+[sync] 同步器启动 → http://127.0.0.1:3000（保护期 120s，对账 30s）
+[2026/12/5 14:04:06] [INFO] Node-Media-Server v4.4.6
+[2026/12/5 14:04:06] [INFO] Homepage: https://github.com/illuspas/Node-Media-Server
+[2026/12/5 14:04:06] [INFO] License: Apache-2.0
+[2026/12/5 14:04:06] [INFO] Author: Chen Mingliang
+[nms] 就绪 RTMP:1935 HTTP:8000 （推流地址 rtmp://127.0.0.1:1935/live/jakEa6sUOi）
+[ffmpeg] 启动，等待推流...
+[home-origin] 启动完成
+[2026/12/5 14:04:06] [INFO] WebSocket server listening on port undefined:8000
+[2026/12/5 14:04:06] [INFO] HTTP server listening on port undefined:8000
+[2026/12/5 14:04:06] [INFO] Rtmp Server listening on port undefined:1935
+[2026/12/5 14:04:06] [INFO] NodeRelayServer started (API-driven mode)
+[2026/12/5 14:04:06] [INFO] History server started (max 10000 publish records)
+[2026/12/5 14:04:06] [INFO] Store ready at ./data
+[2026/12/5 14:04:06] [INFO] RTMP session mxa0byh68woep8vh ::ffff:127.0.0.1:56828 start push /live/jakEa6sUOi
+[hls] 新分片 seg_1796450155.ts
+[hls] 新分片 seg_1796450156.ts
+[hls] 新分片 seg_1796450157.ts
+[hls] 新分片 seg_1796450158.ts
+[hls] 新分片 seg_1796450159.ts
+[hls] 新分片 seg_1796450160.ts
+[hls] 新分片 seg_1796450161.ts
+[hls] 新分片 seg_1796450162.ts
+[hls] 新分片 seg_1796450163.ts
+[hls] 新分片 seg_1796450164.ts
+[hls] 新分片 seg_1796450165.ts
+[hls] 新分片 seg_1796450166.ts
+[hls] 新分片 seg_1796450167.ts
+[hls] 新分片 seg_1796450168.ts
+[hls] 新分片 seg_1796450169.ts
+[hls] 新分片 seg_1796450170.ts
+[hls] 新分片 seg_1796450171.ts
+[hls] 新分片 seg_1796450172.ts
+[hls] 新分片 seg_1796450173.ts
+[hls] 新分片 seg_1796450174.ts
+[hls] 新分片 seg_1796450175.ts
+[hls] 新分片 seg_1796450176.ts
+[hls] 新分片 seg_1796450177.ts
+[hls] 新分片 seg_1796450178.ts
+[hls] 新分片 seg_1796450179.ts
+[hls] 新分片 seg_1796450180.ts
+[hls] 新分片 seg_1796450181.ts
+[hls] 新分片 seg_1796450182.ts
+[hls] 新分片 seg_1796450183.ts
+[hls] 新分片 seg_1796450184.ts
+[sync] 对账发现云端缺失 30 片，已补队
+[sync] 对账发现云端缺失 30 片，已补队
+[2026/12/5 14:05:30] [INFO] RTMP session mxa0byh68woep8vh close
+[sync] 对账发现云端缺失 30 片，已补队
+[sync] 对账发现云端缺失 30 片，已补队
+[sync] 对账发现云端缺失 30 片，已补队
+[sync] 对账发现云端缺失 30 片，已补队
+[sync] 对账发现云端缺失 30 片，已补队
+[sync] 对账发现云端缺失 30 片，已补队
+[sync] 对账发现云端缺失 30 片，已补队
+[sync] 对账发现云端缺失 30 片，已补队
+[sync] 对账发现云端缺失 30 片，已补队
+[sync] 对账发现云端缺失 30 片，已补队
+[sync] 对账发现云端缺失 30 片，已补队
+[sync] 对账发现云端缺失 30 片，已补队
+[sync] 对账发现云端缺失 30 片，已补队

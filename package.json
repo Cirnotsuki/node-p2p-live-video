@@ -1,0 +1,18 @@
+{
+  "name": "livejs-lab",
+  "private": true,
+  "description": "livejs P2P 改造实验区（M1~M4）。生产文件在 ../p2p/，本目录独立依赖树。",
+  "postinstall": "node patches/patch-nms-cors.js",
+  "workspaces": [
+    "home",
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "home": "npm start --workspace home",
+    "server": "npm start --workspace server",
+    "web": "npm run serve --workspace web",
+    "logs:cloud": "node tools/cloud-logs.mjs",
+    "check": "node --check home/index.js && node --check home/core/logger.js && node --check home/ingest/ffmpeg.js && node --check home/ingest/hls-manager.js && node --check server/index.js && node --check server/routes/chat.js"
+  }
+}

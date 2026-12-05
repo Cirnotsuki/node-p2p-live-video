@@ -1,0 +1,19 @@
+# 依赖（workspace 统一安装在 lab 根，一份 node_modules）
+node_modules/
+
+# home 运行产物：本地切片输出与日志
+home/html/*
+home/logs/*
+
+# server 运行产物：聊天数据与同步镜像
+server/data/
+server/mirror/
+
+# 协议逆向材料（npm 解包与下载件，可按 WIRE-PROTOCOL.md 文档命令重新获取）
+protocol-research/pkg-core/*
+protocol-research/pkg-wt-tracker/*
+protocol-research/pkg-hlsjs/*
+protocol-research/*.tgz
+protocol-research/p2pml-core.js
+
+config.js

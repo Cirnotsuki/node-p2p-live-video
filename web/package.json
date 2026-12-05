@@ -1,0 +1,9 @@
+{
+  "name": "web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "观众侧页面（实验室/PoC 用）。生产观众页在 ../p2p/index.html，本目录不承载生产文件。",
+  "scripts": {
+    "serve": "node serve.js"
+  }
+}

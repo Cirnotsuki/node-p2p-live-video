@@ -1,0 +1,159 @@
+// sync-manager.js —— 分片同步器（M1-A）：本地切片 → 镜像目标（本地联调=lab/server；部署=云端）
+// 硬约束（裁决与红线）：
+//   1. 先 ts 后其 m3u8：m3u8 上传前，其引用分片必须全部上传完成（镜像缺片时不更新 m3u8）；
+//   2. 与 Seeder 不共享阻塞队列：本模块独立队列，失败仅重试/对账，绝不影响本地切片与播放；
+//   3. 读文件读完即关（不留句柄）；删除走保护期（retentionMs ≥120s，裁决 P12）；
+//   4. 队列严格 FIFO 单飞，保证上传顺序；对账（reconcile）负责断线补传。
+const crypto = require('crypto');
+const fs = require('fs/promises'); // 全文件异步 API（曾误用回调版 fs 导致 readFile 缺 cb 抛错）
+const path = require('path');
+
+function signHeaders(sync, streamKey) {
+  const ts = Date.now().toString();
+  const sign = crypto.createHmac('sha256', sync.hmacSecret).update(ts + ':' + streamKey).digest('hex');
+  return {
+    'Content-Type': 'application/octet-stream',
+    'X-Sync-Token': sync.token,
+    'X-Sync-Timestamp': ts,
+    'X-Sign': sign,
+  };
+}
+
+function startSyncManager({ hls, hlsDir, streamKey, sync }) {
+  if (!sync || !sync.baseUrl) {
+    console.log('[sync] 未配置 baseUrl，同步器关闭');
+    return { stop() {} };
+  }
+  const base = sync.baseUrl.replace(/\/$/, '');
+  const uploaded = new Set(); // 云端已确认存在
+  const queued = new Set(); // 防重复入队
+  const queue = []; // [{type:'upload'|'delete', name}]，FIFO 单飞
+  let running = false;
+  let pendingPlaylist = false; // m3u8 等待其引用分片全部完成
+  let lastText = '';
+  let stopped = false;
+  let statFiles = 0;
+  let statBytes = 0;
+
+  const refs = (text) => text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+  const pendingQueueHas = (name) => queue.some((i) => i.type === 'upload' && i.name === name);
+
+  function enqueue(type, name, front = false) {
+    const key = type + ':' + name;
+    if (queued.has(key)) return;
+    queued.add(key);
+    if (front) queue.unshift({ type, name });
+    else queue.push({ type, name });
+    drain();
+  }
+
+  async function drain() {
+    if (running) return;
+    running = true;
+    while (queue.length && !stopped) {
+      const item = queue.shift();
+      try {
+        if (item.type === 'upload') {
+          await doUpload(item.name);
+          tryPlaylist(); // 每片传完都重查：最后一片完成的瞬间放行 m3u8（否则最新分片永远差一片，活锁）
+        } else {
+          await doDelete(item.name);
+        }
+      } catch (e) {
+        console.error(`[sync] ${item.type} ${item.name} 失败（将对账补试）：${e.message}`);
+      }
+      queued.delete(item.type + ':' + item.name);
+    }
+    running = false;
+  }
+
+  async function doUpload(name) {
+    const buf = await fs.readFile(path.join(hlsDir, name)); // 读完即关（裁决：不留句柄）
+    const res = await fetch(
+      `${base}/sync/upload?name=${encodeURIComponent(name)}&stream=${encodeURIComponent(streamKey)}`,
+      { method: 'POST', headers: signHeaders(sync, streamKey), body: buf }
+    );
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    uploaded.add(name);
+    statFiles++;
+    statBytes += buf.length;
+    if (name.endsWith('.m3u8')) {
+      console.log(`[sync] m3u8 已镜像（窗口 ${refs(lastText).length} 片 | 累计 ${statFiles} 文件 / ${(statBytes / 1048576).toFixed(1)}MB）`);
+    }
+  }
+
+  async function doDelete(name) {
+    const res = await fetch(
+      `${base}/sync/upload?name=${encodeURIComponent(name)}&stream=${encodeURIComponent(streamKey)}`,
+      { method: 'DELETE', headers: signHeaders(sync, streamKey) }
+    );
+    if (!res.ok && res.status !== 404) throw new Error('HTTP ' + res.status);
+    uploaded.delete(name);
+  }
+
+  // 片齐才发 m3u8：当前播放列表引用的分片全部上传完成后，才允许上传 m3u8
+  function tryPlaylist() {
+    if (!pendingPlaylist || !lastText) return;
+    const needed = refs(lastText);
+    if (!needed.every((s) => uploaded.has(s))) return;
+    pendingPlaylist = false;
+    enqueue('upload', 'index.m3u8', true); // 优先出队，保证镜像新鲜度
+  }
+
+  hls.on('playlist', (text) => {
+    lastText = text;
+    for (const s of refs(text)) enqueue('upload', s);
+    pendingPlaylist = true;
+    tryPlaylist();
+  });
+
+  hls.on('removed', (name) => {
+    // 删除保护期后再清云端镜像；保护期内即使窗口淘汰也保留（裁决 P12）
+    setTimeout(() => {
+      if (uploaded.has(name)) enqueue('delete', name);
+    }, sync.retentionMs || 120000);
+  });
+
+  // 对账：按云端缺失清单补传当前窗口（放弃超保护期的历史片）
+  async function reconcile() {
+    try {
+      const res = await fetch(
+        `${base}/sync/manifest?stream=${encodeURIComponent(streamKey)}`,
+        { headers: signHeaders(sync, streamKey) }
+      );
+      if (!res.ok) return;
+      const remote = new Set((await res.json()).names || []);
+      let miss = 0;
+      for (const s of hls.getWindow()) {
+        if (!remote.has(s) && !queued.has('upload:' + s) && !pendingQueueHas(s)) {
+          enqueue('upload', s);
+          miss++;
+        }
+      }
+      if (miss) console.log(`[sync] 对账发现云端缺失 ${miss} 片，已补队`);
+      if (!remote.has('index.m3u8')) {
+        pendingPlaylist = true;
+        tryPlaylist();
+      }
+    } catch (e) {
+      // 网络抖动忽略，下一轮对账
+    }
+  }
+
+  const reconcileTimer = setInterval(reconcile, sync.reconcileMs || 30000);
+  console.log(
+    `[sync] 同步器启动 → ${base}（保护期 ${Math.round((sync.retentionMs || 120000) / 1000)}s，对账 ${Math.round((sync.reconcileMs || 30000) / 1000)}s）`
+  );
+
+  return {
+    stop() {
+      stopped = true;
+      clearInterval(reconcileTimer);
+    },
+    stats() {
+      return { files: statFiles, bytes: statBytes, queued: queue.length };
+    },
+  };
+}
+
+module.exports = { startSyncManager };

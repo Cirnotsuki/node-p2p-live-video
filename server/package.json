@@ -1,0 +1,16 @@
+{
+  "name": "server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "云端侧改造（M1 同步接收路由 / mirror.js / wt-tracker 配置）。生产系统在 ../p2p/，此处为实验室版本。",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@koa/bodyparser": "^6.1.0",
+    "@koa/cors": "^5.0.0",
+    "@koa/router": "^15.7.1",
+    "koa": "^3.3.0"
+  }
+}
