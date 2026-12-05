@@ -27,6 +27,7 @@ function startSyncManager({ hls, hlsDir, streamKey, sync }) {
   const base = sync.baseUrl.replace(/\/$/, '');
   const uploaded = new Set(); // 云端已确认存在
   const queued = new Set(); // 防重复入队
+  const vanished = new Set(); // 本地已不存在、无法上传的分片（防幽灵分片阻塞 m3u8 门控）
   const queue = []; // [{type:'upload'|'delete', name}]，FIFO 单飞
   let running = false;
   let pendingPlaylist = false; // m3u8 等待其引用分片全部完成
@@ -68,7 +69,18 @@ function startSyncManager({ hls, hlsDir, streamKey, sync }) {
   }
 
   async function doUpload(name) {
-    const buf = await fs.readFile(path.join(hlsDir, name)); // 读完即关（裁决：不留句柄）
+    let buf;
+    try {
+      buf = await fs.readFile(path.join(hlsDir, name)); // 读完即关（裁决：不留句柄）
+    } catch (e) {
+      if (e && e.code === 'ENOENT') {
+        // 分片已被窗口淘汰且尚未上传：放弃（裁决「允许放弃补传」），并登记防门控阻塞
+        vanished.add(name);
+        console.log(`[sync] ${name} 本地已不存在（跨窗口淘汰），放弃上传`);
+        return;
+      }
+      throw e;
+    }
     const res = await fetch(
       `${base}/sync/upload?name=${encodeURIComponent(name)}&stream=${encodeURIComponent(streamKey)}`,
       { method: 'POST', headers: signHeaders(sync, streamKey), body: buf }
@@ -95,7 +107,8 @@ function startSyncManager({ hls, hlsDir, streamKey, sync }) {
   function tryPlaylist() {
     if (!pendingPlaylist || !lastText) return;
     const needed = refs(lastText);
-    if (!needed.every((s) => uploaded.has(s))) return;
+    // 已上传 或 本地已消失（无法上传）都视为就绪；其余（排队中/未生成）阻塞门控
+    if (!needed.every((s) => uploaded.has(s) || vanished.has(s))) return;
     pendingPlaylist = false;
     enqueue('upload', 'index.m3u8', true); // 优先出队，保证镜像新鲜度
   }
@@ -125,6 +138,7 @@ function startSyncManager({ hls, hlsDir, streamKey, sync }) {
       const remote = new Set((await res.json()).names || []);
       let miss = 0;
       for (const s of hls.getWindow()) {
+        if (vanished.has(s)) continue; // 本地已淘汰且放弃上传的片，不再补传
         if (!remote.has(s) && !queued.has('upload:' + s) && !pendingQueueHas(s)) {
           enqueue('upload', s);
           miss++;
