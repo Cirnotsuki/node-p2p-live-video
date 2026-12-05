@@ -70,29 +70,37 @@ const iceServers = sc.iceServers || [{ urls: 'stun:stun.l.google.com:19302' }];
 
 	// 出站 offers：每轮 announce 生成 N 个（werift PC + 'webtorrent' 通道）
 	async function getOffers() {
-		const results = [];
-		for (let i = 0; i < offersPerAnnounce && sessions.size + pendingOffers.size < maxPeers; i++) {
+		// 并行生成：每个 offer 的 SDP 都要等 ICE 收集（含 STUN，实测 ~5s），串行 5 个会攒到 25s，
+		// 直接吃掉一整个 announce 周期，导致「offer 刚发出去就已经到下一次 announce 了」。
+		const slots = Math.max(0, Math.min(offersPerAnnounce, maxPeers - sessions.size - pendingOffers.size));
+		const tasks = [];
+		for (let i = 0; i < slots; i++) {
 			const offerId = makeOfferId();
-			try {
-				const made = await createOfferPeer({
+			tasks.push(
+				createOfferPeer({
 					iceServers,
 					infoHash,
 					provider: store,
 					peerId,
 					log: (m) => out(`[out-${offerId.slice(-4)}] ${m}`),
-				});
-				attachSession(made.session, `out-${offerId.slice(-4)}`);
-				pendingOffers.set(offerId, made);
-				// pending 超时清理：无 answer 的出站 offer 20s 后释放 PC（防会话/端口堆积）
-				setTimeout(() => {
-					if (pendingOffers.delete(offerId)) made.session.destroy('offer 超时无应答');
-				}, 20000);
-				results.push({ offer: { type: 'offer', sdp: made.sdp }, offer_id: offerId });
-			} catch (e) {
-				err(`[seeder] 生成 offer 失败：${e.message}`);
-			}
+				})
+					.then((made) => {
+						attachSession(made.session, `out-${offerId.slice(-4)}`);
+						pendingOffers.set(offerId, made);
+						// pending 超时清理：无 answer 的出站 offer 20s 后释放 PC（防会话/端口堆积）
+						setTimeout(() => {
+							if (pendingOffers.delete(offerId)) made.session.destroy('offer 超时无应答');
+						}, 20000);
+						return { offer: { type: 'offer', sdp: made.sdp }, offer_id: offerId };
+					})
+					.catch((e) => {
+						err(`[seeder] 生成 offer 失败：${e.message}`);
+						return null;
+					}),
+			);
 		}
-		return results;
+		const results = await Promise.all(tasks);
+		return results.filter(Boolean);
 	}
 
 	// 应答到达：pending 命中的首个被接受，其余忽略（对齐 p2pml 多 answer 语义）

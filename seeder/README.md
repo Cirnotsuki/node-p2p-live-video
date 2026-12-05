@@ -65,7 +65,9 @@ Remove-NetFirewallRule -DisplayName "p2p-test-UDP-all"   # 验证完删除
 | `收到命令 c=1` + `供片 seg_X NNNB 已发` | 真正在供片；心跳 `累计上传` 应同步增长 |
 | `DataChannel 已打开` 但始终没有 `收到命令 c=1` | 对方没发请求：查观众侧是否起播（不是打洞问题） |
 | `应答 offer 失败（in-xxxx）：等待入站通道超时` | 20 秒内通道未打开（多半=打洞失败），已自动释放资源 |
-| `心跳 在线:N 会话:M` | 在线 = 通道真开着的；会话含「offer 已发、还没连上」的，两者差越大 = 空转的 PC 越多 |
+| `announce(started) 发出，offers=N` | 启动即发布 offer（N=0 说明本轮生成失败，会退化为不带 offers 的 announce） |
+| `选中路径: host=… ↔ srflx/prflx/relay=…` | 最终选中的候选对：host/srflx=直连，relay=走 TURN 中继 |
+| `心跳 在线:N（入a/出b） 会话:M … kind0 发/收 kind1收 供片 上传 relay会话` | 在线 = 通道真开着的；kind0/kind1/供片/上传是进程内累计值（重启归零） |
 
 ## 自测（不依赖 tracker/浏览器）
 

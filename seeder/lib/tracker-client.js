@@ -73,8 +73,9 @@ class TrackerClient {
 			this.connecting = false;
 			this.connectedOnce = true; // 连接成功清零退避，并标记「连上过」
 			this.onConnected();
-			this.sendAnnounce('started'); // 首条消息必须是 started
-			this.scheduleAnnounce(); // 按（服务端下发的）interval 排例行循环
+			// 首条 announce 就带 offers（真实 p2pml/webtorrent 客户端同样如此）：
+			// 若只发不带 offers 的 started，要等一轮 interval（服务端未下发时兜底 120s）才会被分发。
+			this.announce('started');
 		});
 		this.ws.addEventListener('message', (ev) => {
 			let msg;
@@ -86,6 +87,9 @@ class TrackerClient {
 			if (msg.action !== 'announce') return;
 			if (typeof msg.interval === 'number') {
 				this.intervalS = Math.max(MIN_ANNOUNCE_INTERVAL_S, msg.interval); // 客户端下限 20s（对齐 p2pml）
+				// 首轮 scheduleAnnounce 发生在拿到服务端 interval 之前（那时按 120s 兜底），
+				// 收到 interval 后重排一次——否则刚启动的 seeder 要空转 2 分钟才发第一轮 offers。
+				if (this.announceTimer) this.scheduleAnnounce();
 			}
 			if (msg.offer && msg.offer_id) {
 				// offer 中继下行：peer_id = offer 发起方
@@ -131,13 +135,15 @@ class TrackerClient {
 	announce(event) {
 		this.getOffers()
 			.then((offers) => {
+				this.log(`announce(${event || 'update'}) 发出，offers=${offers ? offers.length : 0}`);
 				this.sendAnnounce(event, offers && offers.length ? offers : undefined);
-				this.scheduleAnnounce(); // 本次完成后排下一次（实际周期 ≈ interval + 生成耗时）
 			})
 			.catch((e) => {
-				this.log(`announce 失败：${e.message}`);
-				this.scheduleAnnounce();
-			});
+				// 退化为不带 offers 的 announce：注册不能因为生成失败而卡死
+				this.log(`announce 生成 offers 失败：${e.message}`);
+				this.sendAnnounce(event);
+			})
+			.finally(() => this.scheduleAnnounce()); // 本次完成后排下一次（实际周期 ≈ interval + 生成耗时）
 	}
 
 	// answer 上行：发给 offer 方（to_peer_id），服务端剥 to_peer_id 并改写 peer_id 后转发
