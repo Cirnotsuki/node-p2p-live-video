@@ -1,0 +1,26 @@
+{
+  "servers": [{
+      "server": {
+        "port": 8100,
+        "host": "0.0.0.0"
+      },
+      "websockets": {
+        "path": "/*",
+        "maxPayloadLength": 65536,
+        "idleTimeout": 240,
+        "compression": 1,
+        "maxConnections": 0
+      }
+    }
+  ],
+
+  "tracker": {
+    "maxOffers": 20,
+    "announceInterval": 30
+  },
+
+  "websocketsAccess": {
+    "allowOrigins": ["http://114.132.229.184"],
+    "denyEmptyOrigin": false
+  }
+}
