@@ -11,7 +11,7 @@
   "scripts": {
     "postinstall": "node tools/patch-nms-cors.js",
     "home": "npm start --workspace home",
-    "seeder": "npm run seeder --workspace seeder",
+    "seeder": "npm start --workspace seeder",
     "server": "npm start --workspace server",
     "web": "npm run serve --workspace web",
     "logs:cloud": "node tools/cloud-logs.mjs",

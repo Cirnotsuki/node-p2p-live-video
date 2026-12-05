@@ -4,9 +4,12 @@ import { HlsJsP2PEngine } from 'p2p-media-loader-hlsjs';
 //   ?src=<m3u8地址>  ?swarm=<swarmId>  ?api=<聊天API基址>
 // 本地/临时测试务必换 swarm（如 local-test），避免与公网 swarm 串包（红线 5.3）
 const q = new URLSearchParams(location.search);
-const API_BASE = (q.get('api') || 'http://127.0.0.1:3000').replace(/\/$/, '');
-const STREAM_URL = q.get('src') || 'http://127.0.0.1:3000/mirror/hls/jakEa6sUOi/index.m3u8';
-const SWARM_ID = q.get('swarm') || 'node-p2p-live-video';
+// 同机部署：web(IIS/serve.js) 与 API(3000)、tracker(8100) 都在同一台服务器 ⇒ 主机地址从页面 location 派生，
+// 换 IP/域名零改动；本地预览（serve.js:8080）默认指向 localhost:3000，可用 ?api/?src 覆盖
+const HOST = location.hostname;
+const API_BASE = (q.get('api') || `${location.protocol}//${HOST}:3000`).replace(/\/$/, '');
+const STREAM_URL = q.get('src') || `${location.protocol}//${HOST}:3000/mirror/hls/jakEa6sUOi/index.m3u8`;
+const SWARM_ID = q.get('swarm') || 'node-p2p-live-video'; // 新栈专用 swarm（与旧生产 livejs-p2p-v1 隔离）；本地测试用 ?swarm=local-test 二级隔离
 const syncCount = 10 + Math.floor(Math.random() * 8); // 本端错位目标（片数 × 2s ≈ 20~34s 延迟）
 let hlsInstance = null; // 延迟显示用引用（renderStatus 可能在实例创建前被定时器调用）
 
@@ -83,8 +86,8 @@ const hls = new HlsWithP2P({
 	backBufferLength: 180, // 回看缓冲 3 分钟，控内存
 	p2p: {
 		core: {
-			// 双写过渡（M3 联调前提）：公共 + 自建 ws://114.132.229.184:8100；tracker 间 swarm 不互通，seeder 与观众须共有同一 tracker 才能互相发现；全面切自建后可移除公共条目
-			announceTrackers: ['wss://tracker.novage.com.ua', 'wss://tracker.openwebtorrent.com', 'ws://114.132.229.184:8100'],
+			// 双写过渡（M3 联调前提）：公共 + 自建（同机派生 ws/wss 随页面协议）；tracker 间 swarm 不互通，seeder 与观众须共有同一 tracker 才能互相发现；全面切自建后可移除公共条目
+			announceTrackers: ['wss://tracker.novage.com.ua', 'wss://tracker.openwebtorrent.com', `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:8100`],
 			rtcConfig: {
 				iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:19302' }],
 			},

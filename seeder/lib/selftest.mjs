@@ -36,7 +36,7 @@ console.log(`[A] offer 就绪（${offerSdp.length}B，含候选=${offerSdp.inclu
 const answer = await answerPeer({
 	offerSdp,
 	iceServers: [], // 本地回环无需 STUN
-	infoHash: '6GSYnb9zXsDhRZuI1qUD',
+	infoHash: '0S8LjGyqMInyE+fZw6WK',
 	provider: new SegmentStore(TEST_DIR),
 	peerId: 'TESTSEEDERPEER0001',
 	log: (m) => console.log('[B]', m),

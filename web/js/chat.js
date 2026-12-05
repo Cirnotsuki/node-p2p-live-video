@@ -1,7 +1,8 @@
 // chat.js —— 聊天室（独立 ES 模块：聊天挂了不影响观影）
 // API 与生产 koa 完全兼容；消息 HTML 转义防注入；?api=<基址> 可覆盖聊天后端
 const q = new URLSearchParams(location.search);
-const API_BASE = (q.get('api') || 'http://127.0.0.1:3000').replace(/\/$/, '');
+// 同机部署：聊天 API(3000) 与页面同服务器 ⇒ 主机从 location 派生；本地预览用 ?api 覆盖
+const API_BASE = (q.get('api') || `${location.protocol}//${location.hostname}:3000`).replace(/\/$/, '');
 const unameEl = document.getElementById('uname');
 const textEl = document.getElementById('text');
 const listEl = document.getElementById('messageList');

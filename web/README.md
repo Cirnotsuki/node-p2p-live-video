@@ -7,9 +7,9 @@
 
 | 用途 | 地址 | 说明 |
 |---|---|---|
-| 视频流（m3u8/切片） | `http://114.132.229.184:3000/mirror/hls/jakEa6sUOi/index.m3u8` | 云端新服务镜像静态（ACAO=* 已开） |
-| 聊天 API | `http://114.132.229.184:3000`（/submit、/messages） | koa3，与生产语义一致 |
-| P2P 信令 | 双写：公共（novage / openwebtorrent）+ 自建 `ws://114.132.229.184:8100` | 自建已启用（M3 联调前提，tracker 间 swarm 不互通）；全面切换后可移除公共条目 |
+| 视频流（m3u8/切片） | `<页面主机>:3000/mirror/hls/jakEa6sUOi/index.m3u8`（同机派生，当前部署为 114.132.229.184） | 云端新服务镜像静态（ACAO=* 已开） |
+| 聊天 API | `<页面主机>:3000`（/submit、/messages，同机派生） | koa3，与生产语义一致 |
+| P2P 信令 | 双写：公共（novage / openwebtorrent）+ 自建 `<页面主机>:8100`（ws/wss 随页面协议，同机派生） | 自建已启用（M3 联调前提，tracker 间 swarm 不互通）；全面切换后可移除公共条目 |
 | STUN | Google + Cloudflare | 出站打洞，无入站端口 |
 
 ## URL 参数（均可覆盖默认值）

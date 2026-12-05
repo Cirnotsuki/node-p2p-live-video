@@ -25,12 +25,12 @@ const iceServers = sc.iceServers || [{ urls: 'stun:stun.l.google.com:19302' }];
 (async () => {
 	await initPeerProtocol(); // vendor ESM 惰性加载
 
-	// infoHash：配置优先；未配置则按规格派生并自检生产值
+	// infoHash：配置优先；未配置则按 swarmId 派生并自检新栈期望值
 	let infoHash = sc.infoHash;
 	if (!infoHash) {
 		infoHash = deriveInfoHash(swarmId, 'main', { bitrate: 0 });
-		const hit = infoHash === '6GSYnb9zXsDhRZuI1qUD' ? '命中' : '未命中（检查 swarmId/streamType/属性）';
-		console.log(`[seeder] 派生 infoHash = ${infoHash}（生产值对拍：${hit}）`);
+		const hit = infoHash === '0S8LjGyqMInyE+fZw6WK' ? '命中' : '未命中（检查 swarmId/streamType/属性）';
+		console.log(`[seeder] 派生 infoHash = ${infoHash}（node-p2p-live-video 派生对拍：${hit}）`);
 	}
 
 	const peerId = makePeerId();
