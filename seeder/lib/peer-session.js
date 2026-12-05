@@ -15,9 +15,32 @@ async function initPeerProtocol() {
 
 const DC_LABEL = 'webtorrent';
 const WEBRTC_MAX_MESSAGE_SIZE = 65535;
-const CHANNEL_OPEN_TIMEOUT_MS = 15000;
 
-function waitOpen(dc, timeoutMs = CHANNEL_OPEN_TIMEOUT_MS) {
+// —— ICE 候选诊断（2026-12-05 入站全灭定位用）——
+// SDP 里的候选行按 typ 计数：没有 srflx/relay ⇒ 本机 STUN/TURN 不可达（家宽常见：Google STUN 被墙），
+// 此时只有 host 候选，外部观众永远打不进来（出站方向靠 prflx 自救，所以看起来「一边通一边不通」）。
+// ip 形如 *.local = 对方 mDNS 混淆候选（werift 能解析，但解析失败时配对会静默丢）。
+function summarizeCandidates(sdp) {
+	const lines = (sdp || '').match(/a=candidate:[^\r\n]*/g) || [];
+	const types = {};
+	const addrs = [];
+	for (const line of lines) {
+		// a=candidate:<foundation> <component> <transport> <priority> <address> <port> typ <type> ...
+		const m = line.match(/a=candidate:\S+\s+\d+\s+(\S+)\s+\d+\s+(\S+)\s+(\d+)\s+typ\s+(\S+)/);
+		if (!m) continue;
+		const [, proto, host, port, typ] = m;
+		types[typ] = (types[typ] || 0) + 1;
+		if (addrs.length < 6) addrs.push(`${host}:${port}/${proto}/${typ}`);
+	}
+	return {
+		count: lines.length,
+		brief: Object.entries(types).map(([k, v]) => `${k}×${v}`).join(' ') || '无候选',
+		addrs: addrs.join(' , '),
+		hasSrflx: !!(types.srflx || types.relay),
+	};
+}
+
+function waitOpen(dc, timeoutMs = 15000) {
 	return new Promise((resolve, reject) => {
 		if (dc.readyState === 'open') return resolve();
 		const iv = setInterval(() => {
@@ -34,14 +57,50 @@ function waitOpen(dc, timeoutMs = CHANNEL_OPEN_TIMEOUT_MS) {
 	});
 }
 
+// —— 全局会话计数器（2026-12-05 可观测性补齐；进程内累计，重启归零）——
+const STATS = {
+	kind0Sent: 0, // 发出的「我有哪些片」公告次数
+	kind0Recv: 0, // 收到的公告次数
+	kind1Recv: 0, // 收到的分片请求数
+	segSent: 0, // 成功供片的分片数
+	bytesSent: 0, // 实际发出的分片字节数（不含协议帧）
+	sessionsClosed: 0,
+	relaySessions: 0, // 选中路径含 relay 的会话数（判断是否真在用 TURN）
+};
+
+// 取「最终选中的候选对」：pc.dtlsTransports[].iceTransport.getSelectedCandidatePair()
+// 返回 {local:{type,host,port,protocol}, remote:{...}}；未提名/未连通时为 null。
+// 这条是计划里的关键指标：connected 只说明连通，选中的是 host / srflx / relay 才说明走的哪条路。
+function selectedPairSummary(pc) {
+	try {
+		for (const t of (pc && pc.dtlsTransports) || []) {
+			const ice = t && t.iceTransport;
+			if (!ice || typeof ice.getSelectedCandidatePair !== 'function') continue;
+			const pair = ice.getSelectedCandidatePair();
+			if (!pair || !pair.local || !pair.remote) continue;
+			const f = (c) => `${c.type || '?'}=${c.host || c.address || '?'}:${c.port || '?'}/${c.protocol || 'udp'}`;
+			return { text: `${f(pair.local)} ↔ ${f(pair.remote)}`, relay: pair.local.type === 'relay' || pair.remote.type === 'relay' };
+		}
+	} catch (e) {
+		/* 统计 API 变化不影响连接 */
+	}
+	return null;
+}
+
 class PeerSession {
 	constructor({ pc, dc, infoHash, provider, peerId, log = () => {}, onClosed = () => {} }) {
 		this.pc = pc;
 		this.dc = dc;
 		this.provider = provider;
 		this.peerId = peerId;
+		this.log = log;
 		this.onClosed = onClosed;
 		this.closed = false;
+		this.recvCommands = 0; // 收到的命令计数（判断「对方到底有没有发请求」）
+		this.servedCount = 0; // 已供片数（前几条打日志）
+		this.createdAt = Date.now();
+		this.pairLogged = false; // 选中路径只打一次
+		this.stats = { kind0Sent: 0, kind0Recv: 0, kind1Recv: 0, segSent: 0, bytesSent: 0 };
 		try {
 			dc.binaryType = 'arraybuffer';
 		} catch (e) {
@@ -59,17 +118,57 @@ class PeerSession {
 			},
 		};
 		this.protocol = new PeerProtocol(dc, { webRtcMaxMessageSize: 65535, streamType: 'main', infoHash }, eventHandlers, eventTarget, peerId);
+		// werift 的事件回调不吞异常——打点回调必须 self-defensed（否则 ICE 状态一变就把进程打崩）
+		const safe = (fn) => (...a) => {
+			try {
+				fn(...a);
+			} catch (e) {
+				/* 打点/清理失败不影响连接 */
+			}
+		};
 		// ICE/连接状态打点（打洞失败定位：停在 checking=NAT 不通；connected 但 DC 不开=另一层）
-		pc.oniceconnectionstatechange = () => this.log(`ICE 状态: ${pc.iceConnectionState}`);
-		pc.onconnectionstatechange = () => {
+		pc.oniceconnectionstatechange = safe(() => {
+			const st = pc.iceConnectionState;
+			this.log(`ICE 状态: ${st}`);
+			// 只在首次连通时记录最终选中的候选对：host / srflx / relay 决定这条链路走的是直连还是中继
+			if (st === 'connected' || st === 'completed') this.logSelectedPair();
+		});
+		pc.onconnectionstatechange = safe(() => {
 			this.log(`连接状态: ${pc.connectionState}`);
 			if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') this.destroy(`连接 ${pc.connectionState}`);
-		};
-		dc.addEventListener('close', () => this.destroy('通道关闭'));
-		dc.addEventListener('open', () => {
-			this.log('DataChannel 已打开');
-			this.announceLoaded().catch(() => {});
 		});
+		const onOpen = () => {
+			this.log('DataChannel 已打开');
+			// 公告发两次：首条可能赶在对方 Peer 挂上协议之前（p2pml 侧 ondatachannel → new Peer 之间），
+			// 对方没收到「我有哪些片」就不会发 kind 1（表现为连上了却 0 字节）。
+			this.announceLoaded().catch(() => {});
+			setTimeout(() => {
+				if (!this.closed) this.announceLoaded().catch(() => {});
+			}, 1500);
+		};
+		dc.addEventListener('close', safe(() => this.destroy('通道关闭')));
+		dc.addEventListener('open', safe(onOpen));
+		// 关键：入站会话是在 ondatachannel 之后才构造的，'open' 事件可能已经错过——
+		// 错过就永远不发公告，观众侧「我有哪些片」为空 ⇒ 一个请求都不会发（挂 20s 也 0 字节）。
+		if (dc.readyState === 'open') {
+			this.log('DataChannel 已打开（构造时已是 open，补发公告）');
+			setTimeout(() => {
+				if (!this.closed) this.announceLoaded().catch(() => {});
+			}, 0);
+		}
+		// 入站会话构造时可能已经连通（answer 先发、通道后建），后续不会再收到状态事件 ⇒ 主动取一次
+		this.logSelectedPair();
+	}
+
+	// 记录最终选中的候选对（只成功记一次；拿不到就等下一次 ICE 状态变化再试）
+	logSelectedPair() {
+		if (this.pairLogged) return;
+		const pair = selectedPairSummary(this.pc);
+		if (!pair) return;
+		this.pairLogged = true;
+		this.pairText = pair.text;
+		if (pair.relay) STATS.relaySessions++;
+		this.log(`选中路径: ${pair.text}${pair.relay ? '（relay，走 TURN 中继）' : ''}`);
 	}
 
 	// kind 0 公告：告诉对方我持有哪些分片（l = 纪元列表；供片方不填 p）
@@ -78,12 +177,26 @@ class PeerSession {
 		const loaded = segs.map((f) => parseInt(f.replace(/\D/g, ''), 10));
 		try {
 			this.protocol.sendCommand({ c: 0, l: loaded });
+			STATS.kind0Sent++;
+			this.stats.kind0Sent++;
 		} catch (e) {
 			/* 通道未开：忽略 */
 		}
 	}
 
 	async handleCommand(cmd) {
+		this.recvCommands++;
+		if (cmd.c === 0) {
+			STATS.kind0Recv++;
+			this.stats.kind0Recv++;
+		} else if (cmd.c === 1) {
+			STATS.kind1Recv++;
+			this.stats.kind1Recv++;
+		}
+		// 前 3 条命令 + 前 3 个分片请求逐条记（带 i/r，便于和观众侧日志对账）
+		if (this.recvCommands <= 3 || (cmd.c === 1 && this.stats.kind1Recv <= 3)) {
+			this.log(`收到命令 c=${cmd.c}${cmd.i === undefined ? '' : ` i=${cmd.i}`}${cmd.r === undefined ? '' : ` r=${cmd.r}`}`);
+		}
 		if (cmd.c === 1) {
 			// SegmentRequest：本地读片 → 头命令（cstr..cend + {i,r,s}）→ 裸字节分块 → kind 3 完成
 			const data = await this.provider.read(`seg_${cmd.i}.ts`);
@@ -99,6 +212,13 @@ class PeerSession {
 				this.dc.send(data.subarray(off, Math.min(off + WEBRTC_MAX_MESSAGE_SIZE, data.length)));
 			}
 			this.protocol.sendCommand({ c: 3, i: cmd.i, r: cmd.r }); // SendingCompleted
+			// 直发不经过官方 onChunkUploaded 回调，字节数要自己记（否则心跳永远 0.0MB）
+			STATS.segSent++;
+			STATS.bytesSent += data.length;
+			this.stats.segSent++;
+			this.stats.bytesSent += data.length;
+			this.onUploadedBytes && this.onUploadedBytes(data.length);
+			if (this.servedCount++ < 3) this.log(`供片 seg_${cmd.i} ${data.length}B 已发`);
 			return;
 		}
 		if (cmd.c === 5) {
@@ -112,7 +232,12 @@ class PeerSession {
 	destroy(reason) {
 		if (this.closed) return;
 		this.closed = true;
-		this.log(`会话关闭：${reason}`);
+		STATS.sessionsClosed++;
+		const sec = ((Date.now() - this.createdAt) / 1000).toFixed(1);
+		const s = this.stats;
+		this.log(
+			`会话关闭：${reason}（存活 ${sec}s，kind0 发${s.kind0Sent}/收${s.kind0Recv}，kind1 收${s.kind1Recv}，供片 ${s.segSent} 片 ${(s.bytesSent / 1048576).toFixed(2)}MB${this.pairText ? `，路径 ${this.pairText}` : ''}）`,
+		);
 		try {
 			this.dc && this.dc.close();
 		} catch (e) {
@@ -131,6 +256,17 @@ class PeerSession {
 // 注意：ondatachannel 在连接建立后才触发 ⇒ PeerSession 在回调内构造（dc 就绪），外部用 waitSession() 等待
 async function answerPeer({ offerSdp, iceServers, infoHash, provider, peerId, log = () => {}, onClosed = () => {} }) {
 	const pc = new RTCPeerConnection({ iceServers });
+	// 入站连接的 ICE 打点前移：PeerSession 在 ondatachannel 后才构造，此前的 checking/failed 无人观测
+	let terminal = null; // ICE/连接进入终态：waitSession 立刻失败，不再干等 20s
+	pc.oniceconnectionstatechange = () => {
+		const st = pc.iceConnectionState;
+		log(`ICE 状态: ${st}`);
+		if (st === 'failed' || st === 'disconnected' || st === 'closed') terminal = `ICE ${st}`;
+	};
+	pc.onconnectionstatechange = () => {
+		log(`连接状态: ${pc.connectionState}`);
+		if (pc.connectionState === 'failed' || pc.connectionState === 'closed') terminal = `连接 ${pc.connectionState}`;
+	};
 	let dc = null;
 	let session = null;
 	pc.ondatachannel = (ev) => {
@@ -150,10 +286,25 @@ async function answerPeer({ offerSdp, iceServers, infoHash, provider, peerId, lo
 	const answer = await pc.createAnswer();
 	await pc.setLocalDescription(answer);
 	const sdp = pc.localDescription && pc.localDescription.sdp;
+	const local = summarizeCandidates(sdp);
+	const remote = summarizeCandidates(offerSdp);
+	log(`answer SDP ${(sdp || '').length}B 候选 ${local.count} 个（${local.brief}）offer候选 ${remote.count} 个（${remote.brief}）收集态=${pc.iceGatheringState}`);
+	log(`本机候选：${local.addrs || '（无）'}`);
+	log(`对方候选：${remote.addrs || '（无）'}`);
+	if (!local.hasSrflx) {
+		log('⚠️ 本机无 srflx/relay 候选：STUN/TURN 不可达，跨网入站必然打不通（需在 iceServers 配可用的 STUN/TURN）');
+	}
 	const waitSession = async (timeoutMs = 20000) => {
 		const t0 = Date.now();
 		while (!session) {
-			if (Date.now() - t0 > timeoutMs) throw new Error('等待入站通道超时');
+			if (terminal) {
+				try { pc.close(); } catch (e) {} // 终态：立刻释放，别占着 20s 和 UDP 端口
+				throw new Error(terminal);
+			}
+			if (Date.now() - t0 > timeoutMs) {
+				try { pc.close(); } catch (e) {} // 打洞失败（ICE 未通）释放端口与会话，防泄漏
+				throw new Error('等待入站通道超时');
+			}
 			await new Promise((r) => setTimeout(r, 100));
 		}
 		return session;
@@ -173,8 +324,11 @@ async function createOfferPeer({ iceServers, infoHash, provider, peerId, log = (
 	const offer = await pc.createOffer();
 	await pc.setLocalDescription(offer);
 	const sdp = pc.localDescription && pc.localDescription.sdp;
+	const local = summarizeCandidates(sdp);
+	log(`offer 候选 ${local.count} 个（${local.brief}）收集态=${pc.iceGatheringState}：${local.addrs || '（无）'}`);
+	if (!local.hasSrflx) log('⚠️ 本机无 srflx/relay 候选：STUN/TURN 不可达（观众只能靠 prflx 自救）');
 	const session = new PeerSession({ pc, dc, infoHash, provider, peerId, log });
 	return { pc, dc, sdp, offerId: null, session };
 }
 
-module.exports = { PeerSession, answerPeer, createOfferPeer, initPeerProtocol, DC_LABEL, WEBRTC_MAX_MESSAGE_SIZE };
+module.exports = { PeerSession, answerPeer, createOfferPeer, initPeerProtocol, summarizeCandidates, selectedPairSummary, STATS, DC_LABEL, WEBRTC_MAX_MESSAGE_SIZE };

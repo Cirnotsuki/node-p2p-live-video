@@ -6,13 +6,28 @@
 'use strict';
 
 const path = require('path');
+const fs = require('fs');
 const { TrackerClient } = require('./lib/tracker-client');
 const { makePeerId, makeOfferId } = require('./lib/peer-id');
 const { SegmentStore } = require('./lib/segment-store');
-const { answerPeer, createOfferPeer, initPeerProtocol } = require('./lib/peer-session');
+const { answerPeer, createOfferPeer, initPeerProtocol, summarizeCandidates, STATS } = require('./lib/peer-session');
 const { infoHash: deriveInfoHash } = require('./lib/lib-infohash');
 
 const CFG = require('../config');
+
+// 文件日志：运行日志同步落盘（logs/seeder-YYYYMMDD.log），供离线分析（ICE 轨迹/会话事件）
+const LOG_DIR = path.resolve(__dirname, 'logs');
+fs.mkdirSync(LOG_DIR, { recursive: true });
+const LOG_FILE = path.join(LOG_DIR, `seeder-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}.log`);
+const out = (line) => {
+	console.log(line);
+	fs.appendFile(LOG_FILE, `${new Date().toISOString()} ${line}\n`, () => {});
+};
+const err = (line) => {
+	console.error(line);
+	fs.appendFile(LOG_FILE, `${new Date().toISOString()} [ERROR] ${line}\n`, () => {});
+};
+
 const sc = CFG.seeder || {};
 const streamKey = CFG.stream.key;
 const swarmId = CFG.stream.swarmId;
@@ -30,34 +45,32 @@ const iceServers = sc.iceServers || [{ urls: 'stun:stun.l.google.com:19302' }];
 	if (!infoHash) {
 		infoHash = deriveInfoHash(swarmId, 'main', { bitrate: 0 });
 		const hit = infoHash === '0S8LjGyqMInyE+fZw6WK' ? '命中' : '未命中（检查 swarmId/streamType/属性）';
-		console.log(`[seeder] 派生 infoHash = ${infoHash}（node-p2p-live-video 派生对拍：${hit}）`);
+		out(`[seeder] 派生 infoHash = ${infoHash}（node-p2p-live-video 派生对拍：${hit}）`);
 	}
 
 	const peerId = makePeerId();
 	const store = new SegmentStore(hlsDir);
 	const sessions = new Set();
 	const pendingOffers = new Map(); // offer_id -> { pc, session }
-	let uploadedBytes = 0;
+	let inboundInFlight = 0; // 正在应答/等待建联的入站 offer 数（不入 sessions，但必须计入上限）
 
-	console.log(`[seeder] 启动：peerId=${peerId} infoHash=${infoHash}`);
-	console.log(`[seeder] 供片源=${hlsDir}  tracker=${sc.trackerUrl}  offers/轮=${offersPerAnnounce} maxPeers=${maxPeers}`);
+	out(`[seeder] 启动：peerId=${peerId} infoHash=${infoHash}`);
+	out(`[seeder] 供片源=${hlsDir}  tracker=${sc.trackerUrl}  offers/轮=${offersPerAnnounce} maxPeers=${maxPeers}`);
 
 	function attachSession(session, label) {
-		session.onUploadedBytes = (n) => {
-			uploadedBytes += n;
-		};
+		session.dir = label.startsWith('in-') ? 'in' : 'out'; // 心跳分方向统计用
 		const prevClose = session.onClosed;
 		sessions.add(session);
 		session.onClosed = (s) => {
 			sessions.delete(s);
-			console.log(`[seeder] ${label} 会话关闭（在线 Peer ${sessions.size}）`);
+			out(`[seeder] ${label} 会话关闭（在线 Peer ${sessions.size}）`);
 			if (prevClose) prevClose(s);
 		};
 	}
 
 	// 出站 offers：每轮 announce 生成 N 个（werift PC + 'webtorrent' 通道）
 	async function getOffers() {
-		const out = [];
+		const results = [];
 		for (let i = 0; i < offersPerAnnounce && sessions.size + pendingOffers.size < maxPeers; i++) {
 			const offerId = makeOfferId();
 			try {
@@ -66,16 +79,20 @@ const iceServers = sc.iceServers || [{ urls: 'stun:stun.l.google.com:19302' }];
 					infoHash,
 					provider: store,
 					peerId,
-					log: (m) => console.log(`[out-${offerId.slice(-4)}] ${m}`),
+					log: (m) => out(`[out-${offerId.slice(-4)}] ${m}`),
 				});
 				attachSession(made.session, `out-${offerId.slice(-4)}`);
 				pendingOffers.set(offerId, made);
-				out.push({ offer: { type: 'offer', sdp: made.sdp }, offer_id: offerId });
+				// pending 超时清理：无 answer 的出站 offer 20s 后释放 PC（防会话/端口堆积）
+				setTimeout(() => {
+					if (pendingOffers.delete(offerId)) made.session.destroy('offer 超时无应答');
+				}, 20000);
+				results.push({ offer: { type: 'offer', sdp: made.sdp }, offer_id: offerId });
 			} catch (e) {
-				console.error(`[seeder] 生成 offer 失败：${e.message}`);
+				err(`[seeder] 生成 offer 失败：${e.message}`);
 			}
 		}
-		return out;
+		return results;
 	}
 
 	// 应答到达：pending 命中的首个被接受，其余忽略（对齐 p2pml 多 answer 语义）
@@ -83,15 +100,18 @@ const iceServers = sc.iceServers || [{ urls: 'stun:stun.l.google.com:19302' }];
 		const made = pendingOffers.get(offerId);
 		if (!made) return;
 		pendingOffers.delete(offerId);
+		const cand = summarizeCandidates(sdp);
+		out(`[out-${offerId.slice(-4)}] 收到 answer：候选 ${cand.count} 个（${cand.brief}）`);
 		made.pc.setRemoteDescription({ type: 'answer', sdp }).catch((e) => {
-			console.error(`[seeder] 出站 offer 应答失败：${e.message}`);
+			err(`[seeder] 出站 offer 应答失败：${e.message}`);
 			made.session.destroy('应答失败');
 		});
 	}
 
 	// 入站 offer（浏览器发起）：应答并回 answer
 	async function onOffer({ offerId, peerId: from, sdp }) {
-		if (sessions.size >= maxPeers) return; // answer 义务：静默丢弃（对齐 claimPeer false）
+		if (sessions.size + inboundInFlight >= maxPeers) return; // answer 义务：静默丢弃（对齐 claimPeer false）
+		inboundInFlight++;
 		try {
 			const made = await answerPeer({
 				offerSdp: sdp,
@@ -99,14 +119,16 @@ const iceServers = sc.iceServers || [{ urls: 'stun:stun.l.google.com:19302' }];
 				infoHash,
 				provider: store,
 				peerId,
-				log: (m) => console.log(`[in-${offerId.slice(-4)}] ${m}`),
+				log: (m) => out(`[in-${offerId.slice(-4)}] ${m}`),
 			});
 			// answer 立即回（offer 5s 超时，不等通道）；会话在浏览器侧 ondatachannel 后异步就绪
 			if (!tracker.sendAnswer(from, offerId, made.sdp)) return;
 			const session = await made.waitSession();
 			attachSession(session, `in-${offerId.slice(-4)}`);
 		} catch (e) {
-			console.error(`[seeder] 应答 offer 失败：${e.message}`);
+			err(`[seeder] 应答 offer 失败（in-${offerId.slice(-4)}）：${e.message}`);
+		} finally {
+			inboundInFlight--; // 无论成败都要释放配额，否则入站一多就再也接不了
 		}
 	}
 
@@ -117,9 +139,9 @@ const iceServers = sc.iceServers || [{ urls: 'stun:stun.l.google.com:19302' }];
 		getOffers,
 		onOffer,
 		onAnswer,
-		onConnected: () => console.log(`[seeder] tracker 已连接（swarm ${infoHash}）`),
-		onDisconnected: (reason) => console.log(`[seeder] tracker 断开：${reason}`),
-		log: (m) => console.log(`[tracker] ${m}`),
+		onConnected: () => out(`[seeder] tracker 已连接（swarm ${infoHash}）`),
+		onDisconnected: (reason) => out(`[seeder] tracker 断开：${reason}`),
+		log: (m) => out(`[tracker] ${m}`),
 	});
 	tracker.start();
 
@@ -138,19 +160,32 @@ const iceServers = sc.iceServers || [{ urls: 'stun:stun.l.google.com:19302' }];
 		}
 	}, 15000);
 
-	// 状态心跳
+	// 状态心跳（在线 = DataChannel 真开着的会话；会话含「offer 已发、还没连上」的，两个数要分开看）
+	// kind0/kind1/供片/relay 都是进程内累计值（重启归零），统计见 lib/peer-session.js 的 STATS
 	setInterval(() => {
-		console.log(`[seeder] 心跳 Peer:${sessions.size} 在途offer:${pendingOffers.size} 累计上传:${(uploadedBytes / 1048576).toFixed(1)}MB`);
+		let open = 0,
+			inOpen = 0,
+			outOpen = 0;
+		for (const s of sessions) {
+			if (!s.dc || s.dc.readyState !== 'open') continue;
+			open++;
+			if (s.dir === 'in') inOpen++;
+			else outOpen++;
+		}
+		out(
+			`[seeder] 心跳 在线:${open}（入${inOpen}/出${outOpen}） 会话:${sessions.size} 在途offer:${pendingOffers.size} 入站中:${inboundInFlight} | ` +
+				`kind0 发:${STATS.kind0Sent} 收:${STATS.kind0Recv} kind1收:${STATS.kind1Recv} 供片:${STATS.segSent}片 上传:${(STATS.bytesSent / 1048576).toFixed(1)}MB relay会话:${STATS.relaySessions}`,
+		);
 	}, 30000);
 
 	// 优雅退出
 	process.on('SIGINT', () => {
-		console.log('[seeder] 退出');
+		out('[seeder] 退出');
 		tracker.stop();
 		for (const s of sessions) s.destroy('退出');
 		process.exit(0);
 	});
 })().catch((e) => {
-	console.error('[seeder] 启动失败：', e);
+	err('[seeder] 启动失败：' + (e && e.message));
 	process.exit(1);
 });

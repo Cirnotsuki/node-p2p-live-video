@@ -60,6 +60,9 @@ module.exports = {
     infoHash: '', // 【可选】留空则按 stream.swarmId 派生并自检（派生值应与生产对拍一致）
     offersPerAnnounce: 5, // 每轮 announce 携带的 offer 数（p2pml 默认 5）
     maxPeers: 20, // 软上限；超限时入站 offer 静默丢弃（对齐 claimPeer false）
+    // ICE 打洞服务器：日志出现「本机无 srflx/relay 候选」= 到 STUN 不可达，跨网入站必失败；
+    // 换自有公网机 coturn（STUN + TURN 各一条），示例：
+    //   { urls: 'stun:<公网IP>:3478' }, { urls: 'turn:<公网IP>:3478?transport=udp', username: '<用户>', credential: '<口令>' }
     iceServers: [{ urls: 'stun:stun.l.google.com:19302' }], // 【可选】STUN/TURN 列表
   },
 

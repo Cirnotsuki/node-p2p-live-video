@@ -34,3 +34,5 @@ npm-debug.log*
 # seeder 回环自测的工作目录
 .selftest-hls/
 package-lock.json
+# seeder 运行日志
+seeder/logs/
