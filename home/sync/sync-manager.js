@@ -40,37 +40,63 @@ function startSyncManager({ hls, hlsDir, streamKey, sync }) {
   let stopped = false;
   let statFiles = 0;
   let statBytes = 0;
-
   const refs = (text) => text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
   const pendingQueueHas = (name) => queue.some((i) => i.type === 'upload' && i.name === name);
 
   function enqueue(type, name, front = false) {
     const key = type + ':' + name;
     if (queued.has(key)) return;
+    // 已上传守卫（修重复上传洪水）与已消失守卫（防放弃重试风暴）；m3u8 豁免（同名但内容持续更新，必须允许重传）
+    if (type === 'upload' && !name.endsWith('.m3u8') &&
+        (uploaded.has(name) || vanished.has(name))) return;
     queued.add(key);
     if (front) queue.unshift({ type, name });
     else queue.push({ type, name });
     drain();
   }
 
-  async function drain() {
-    if (running) return;
-    running = true;
+  // 并发上传工作池：单 TCP 流在高 RTT 路径跑不满带宽，3 路并发 × ~1.5Mbps ≈ 4.5Mbps（覆盖 4000k 档）
+  const UPLOAD_CONCURRENCY = 3;
+  let draining = false; // drain 重入守卫
+  let m3u8Busy = false; // m3u8 专用通道单飞
+  let m3u8RetryTimer = null;
+
+  async function workerLoop() {
     while (queue.length && !stopped) {
       const item = queue.shift();
       try {
-        if (item.type === 'upload') {
-          await doUpload(item.name);
-          tryPlaylist(); // 每片传完都重查：最后一片完成的瞬间放行 m3u8（否则最新分片永远差一片，活锁）
-        } else {
-          await doDelete(item.name);
-        }
+        if (item.type === 'upload') await doUpload(item.name);
+        else await doDelete(item.name);
       } catch (e) {
         console.error(`[sync] ${item.type} ${item.name} 失败（将对账补试）：${e.message}`);
       }
       queued.delete(item.type + ':' + item.name);
     }
-    running = false;
+  }
+
+  function drain() {
+    if (draining) return;
+    draining = true;
+    const workers = [];
+    for (let i = 0; i < UPLOAD_CONCURRENCY; i++) workers.push(workerLoop());
+    Promise.all(workers).finally(() => { draining = false; });
+  }
+
+  // m3u8 专用上传通道：片齐即发，不排队（2.8KB 小文件，立即更新镜像播放列表）
+  async function uploadPlaylistNow() {
+    if (m3u8Busy) { pendingPlaylist = true; return; }
+    m3u8Busy = true;
+    try {
+      await doUpload('index.m3u8');
+    } catch (e) {
+      console.error(`[sync] index.m3u8 上传失败（3 秒后重试）：${e.message}`);
+      pendingPlaylist = true;
+      if (!stopped && !m3u8RetryTimer) {
+        m3u8RetryTimer = setTimeout(() => { m3u8RetryTimer = null; tryPlaylist(); }, 3000);
+      }
+    } finally {
+      m3u8Busy = false;
+    }
   }
 
   async function doUpload(name) {
@@ -115,7 +141,7 @@ function startSyncManager({ hls, hlsDir, streamKey, sync }) {
     // 已上传 或 本地已消失（无法上传）都视为就绪；其余（排队中/未生成）阻塞门控
     if (!needed.every((s) => uploaded.has(s) || vanished.has(s))) return;
     pendingPlaylist = false;
-    enqueue('upload', 'index.m3u8', true); // 优先出队，保证镜像新鲜度
+    uploadPlaylistNow(); // 专用通道立即上传，保证镜像播放列表新鲜度
   }
 
   hls.on('playlist', (text) => {
@@ -160,6 +186,19 @@ function startSyncManager({ hls, hlsDir, streamKey, sync }) {
   }
 
   const reconcileTimer = setInterval(reconcile, sync.reconcileMs || 30000);
+
+  // 诊断探针（每 30s）：队列深度 / uploaded / vanished / 门控状态 / 阻塞分片样例
+  setInterval(() => {
+    if (stopped) return;
+    const needed = refs(lastText);
+    const missing = needed.filter((s) => !uploaded.has(s) && !vanished.has(s));
+    console.log(
+      `[sync] 诊断 queue=${queue.length} uploaded=${uploaded.size} vanished=${vanished.size} ` +
+      `pending=${pendingPlaylist} m3u8Busy=${m3u8Busy} needed=${needed.length} missing=${missing.length}` +
+      (missing.length ? " 例:" + missing.slice(0, 3).join(",") : "")
+    );
+  }, 30000);
+
   console.log(
     `[sync] 同步器启动 → ${base}（保护期 ${Math.round((sync.retentionMs || 120000) / 1000)}s，对账 ${Math.round((sync.reconcileMs || 30000) / 1000)}s）`
   );
