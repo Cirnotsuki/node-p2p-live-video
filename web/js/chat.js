@@ -3,8 +3,9 @@
 const q = new URLSearchParams(location.search);
 // 同机部署：聊天 API(3000) 与页面同服务器 ⇒ 主机从 location 派生；本地预览用 ?api 覆盖
 const API_BASE = (q.get('api') || `${location.protocol}//${location.hostname}:3000`).replace(/\/$/, '');
-// 在线观众数：服务端按「轮询心跳」统计（server/lib/presence.js），响应头 X-Viewers 回传。
-// 轮询本来就有（1s 一次），所以不额外增加请求；vid 放 query 是为了避免自定义头触发 CORS 预检。
+// 在线观众数：复用本模块已有的 1s 轮询当心跳（服务端 server/lib/presence.js 按 vid 计数），
+// 人数随 /messages 响应头 X-Viewers 返回，由本模块直接写进左侧 #viewerCount。
+// 不额外发请求、不跨模块传事件；player.js 不再碰这个元素。
 const VIEWER_ID = (() => {
 	let v = localStorage.getItem('viewerId');
 	if (!v) {
@@ -13,6 +14,7 @@ const VIEWER_ID = (() => {
 	}
 	return v;
 })();
+const viewerCountEl = document.getElementById('viewerCount');
 const unameEl = document.getElementById('uname');
 const textEl = document.getElementById('text');
 const listEl = document.getElementById('messageList');
@@ -34,9 +36,10 @@ async function loadMessages() {
 	midnight.setHours(0, 0, 0, 0);
 	try {
 		const res = await fetch(`${API_BASE}/messages?timestamp=${midnight.getTime()}&vid=${encodeURIComponent(VIEWER_ID)}`);
-		// 服务端在线人数（跨源需服务端 exposeHeaders，见 server/index.js）
-		const n = Number(res.headers.get('x-viewers'));
-		if (Number.isFinite(n)) window.dispatchEvent(new CustomEvent('viewers', { detail: n }));
+		// 服务端在线人数（跨源需 exposeHeaders，见 server/index.js）；老服务端没有这个头就不动
+		const hv = res.headers.get('x-viewers');
+		const n = hv == null ? NaN : Number(hv);
+		if (viewerCountEl && Number.isFinite(n)) viewerCountEl.textContent = String(n);
 		const msgs = await res.json();
 		listEl.innerHTML =
 			msgs.map((m) => `<div class="message"><strong>${esc(m.uname)}</strong><span class="dt">${fmt(m.datetime)}</span><div>${esc(m.text)}</div></div>`).join('') ||

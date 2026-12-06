@@ -10,7 +10,10 @@ const HOST = location.hostname;
 const API_BASE = (q.get('api') || `${location.protocol}//${HOST}:3000`).replace(/\/$/, '');
 const STREAM_URL = q.get('src') || `${location.protocol}//${HOST}:3000/mirror/hls/jakEa6sUOi/index.m3u8`;
 const SWARM_ID = q.get('swarm') || 'node-p2p-live-video'; // 新栈专用 swarm（与旧生产 livejs-p2p-v1 隔离）；本地测试用 ?swarm=local-test 二级隔离
-const TRACKERS = (q.get('trackers') || '').split(',').map((s) => s.trim()).filter(Boolean); // ?trackers= 覆盖 announceTrackers（内网/本地调试用）
+const TRACKERS = (q.get('trackers') || '')
+	.split(',')
+	.map((s) => s.trim())
+	.filter(Boolean); // ?trackers= 覆盖 announceTrackers（内网/本地调试用）
 const syncCount = 10 + Math.floor(Math.random() * 8); // 本端错位目标（片数 × 2s ≈ 20~34s 延迟）
 let hlsInstance = null; // 延迟显示用引用（renderStatus 可能在实例创建前被定时器调用）
 
@@ -46,15 +49,8 @@ const markPeer = (id) => {
 	peerLastSeen.set(String(id), Date.now());
 	refreshPeerCount();
 };
-// 观众数口径：服务端在线人数（server/lib/presence.js，页面轮询 /messages 即心跳）。
-// 不用 peerCount 的原因：没连上任何 peer 的观众不计入、观众互相连又会重复计数，两头都会偏。
-let serverViewers = null;
-window.addEventListener('viewers', (e) => {
-	const n = Number(e.detail);
-	if (!Number.isFinite(n)) return;
-	serverViewers = n;
-	renderStatus();
-});
+// 观众数不在这里算：chat.js 每秒轮询 /messages 时顺带把服务端在线人数写进 #viewerCount。
+// peerCount 只代表「已连上的 P2P 对端」，和页面人数不是一个概念，见下方 markPeer。
 let p2pChunks = 0;
 let downBytes = 0,
 	upChunks = 0,
@@ -80,12 +76,12 @@ const renderStatus = () => {
 	} catch (e) {
 		/* 指标采集失败不影响状态栏 */
 	}
-	document.getElementById('viewerCount').textContent = serverViewers == null ? '—' : String(serverViewers); // 左侧文字块 = 服务端在线观众数
+	// #viewerCount 由 chat.js 用服务端口径写入（见 chat.js），这里不再覆盖
 	const segTotal = httpSegBytes + p2pSegBytes;
 	const p2pPct = segTotal ? Math.round((p2pSegBytes / segTotal) * 100) : 0; // P2P 拉流占比 = p2p / (http + p2p)
 	const mb = (n) => (n / 1048576).toFixed(1);
 	statusEl.innerHTML =
-		`<span class="${mood}">${playState} | P2P对端:${peerCount}（非观众数） | P2P块:${p2pChunks}（${p2pPct}%） | 延迟:${lat}s（目标 ${syncCount * 2}s）| 边缘:${edgeLat}s | 上传:${mb(upBytes)}MB/下载:${mb(downBytes)}MB</span>` +
+		`<span class="${mood}">${playState} | P2P对端:${peerCount} | P2P块:${p2pChunks}（${p2pPct}%） | 延迟:${lat}s（目标 ${syncCount * 2}s）| 边缘:${edgeLat}s | 上传:${mb(upBytes)}MB/下载:${mb(downBytes)}MB</span>` +
 		(lastFatal ? ` <span class="bad">⚠️ ${lastFatal}</span>` : '');
 };
 
@@ -191,11 +187,14 @@ hls.loadSource(STREAM_URL);
 // 被浏览器自动播放策略拦截时降级为静音起播，页面任意点击/按键（含聊天发消息）即解除
 video.muted = false;
 const firstPlay = video.play();
-if (firstPlay) firstPlay.catch(() => {
-	video.muted = true;
-	video.play().catch(() => {});
-});
-const unmuteByGesture = () => { video.muted = false; };
+if (firstPlay)
+	firstPlay.catch(() => {
+		video.muted = true;
+		video.play().catch(() => {});
+	});
+const unmuteByGesture = () => {
+	video.muted = false;
+};
 document.addEventListener('click', unmuteByGesture, { once: true });
 document.addEventListener('keydown', unmuteByGesture, { once: true });
 
@@ -250,7 +249,11 @@ setInterval(() => {
 		const target = hlsInstance.liveSyncPosition;
 		if (typeof target === 'number' && isFinite(target)) {
 			log(`⏩ 延迟看门狗：落后 ${lat.toFixed(0)}s（停滞 ${Math.round(stuckMs / 1000)}s），跳回直播边缘`);
-			try { video.currentTime = target; } catch (e) { /* 忽略 */ }
+			try {
+				video.currentTime = target;
+			} catch (e) {
+				/* 忽略 */
+			}
 			wdLastMoveAt = Date.now();
 		}
 	}
