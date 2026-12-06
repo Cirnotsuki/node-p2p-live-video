@@ -119,9 +119,3 @@ Model: server traffic ≈ `R × (1 + (N-1)×(1-h))` ≤ 10 Mbps; below the criti
 - `docs/开发路线-源站搬家与node原生做种.md` — M1–M4 milestones and design rulings
 - `protocol-research/WIRE-PROTOCOL.md` — p2pml wire protocol spec (source-confirmed grade; basis of the seeder implementation)
 - `AGENTS.md` — Agent session conventions (config discipline / manual git / read-only production, etc.)
-
-## Conventions
-
-- git add/commit/push is done **manually by the owner**; the Agent only edits files and reports commit points;
-- `C:\www` (legacy production) is strictly read-only; cloud services are started/stopped manually by the owner (bat dual windows);
-- Credentials live only in `config.js`; use the `?swarm=` parameter to isolate test swarms — never touch the production swarm.
