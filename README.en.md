@@ -8,13 +8,8 @@ The higher the hit ratio, the lower the server bandwidth load — the P2P ratio 
 
 ## Architecture Overview
 
-```
-OBS ──RTMP──> Streaming machine                Cloud server                        Viewer browser
-             ├─ home   slice (2s/seg, epoch) ─sync─> ├─ server:3000  sync ingest / mirror static / chat   ├─ web viewer page
-             │          (html/hls local archive)     │                (index.m3u8 generated on the fly)   │   hls.js + p2pml
-             └─ seeder   seeder ──WebRTC DataChannel─┼─ tracker:8100  offer/answer signaling relay     ←┤   peers serve each other
-                                                     └─ IIS:80        viewer page site root
-```
+<img width="1774" height="887" alt="image" src="https://github.com/user-attachments/assets/8eef831e-d862-4357-965e-94d4ff56526f" />
+
 
 - **HTTP fallback**: every viewer can pull segments from the cloud mirror (`ACAO=*`, cross-origin friendly) — playback continues even when P2P is unavailable;
 - **P2P acceleration**: viewers serve segments to each other; the hit ratio is displayed live (`P2P chunks: xxxx (xx%)`) — the higher it is, the less the server carries;
