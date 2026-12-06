@@ -94,6 +94,13 @@ const OP_CLOSE = 0x8;
 const OP_PING = 0x9;
 const OP_PONG = 0xa;
 
+// 去掉 IPv4-mapped IPv6 前缀（::ffff:192.168.31.5 → 192.168.31.5），
+// 同源 IP 判定靠它：家宽整户共用一个公网出口，同 IP 基本等于同一局域网。
+function normalizeIp(addr) {
+  const ip = String(addr || '');
+  return ip.startsWith('::ffff:') ? ip.slice(7) : ip;
+}
+
 class Conn {
   constructor(socket, req) {
     this.socket = socket;
@@ -102,6 +109,7 @@ class Conn {
     this.fragOpcode = 0; // 分片续帧用
     this.fragParts = [];
     this.remote = `${req.socket.remoteAddress}:${req.socket.remotePort}`;
+    this.remoteIp = normalizeIp(req.socket.remoteAddress); // 配对偏好用的来源 IP
     this.closed = false;
     this.lastSeen = Date.now();
     this.onmessage = () => {};
@@ -192,7 +200,10 @@ class Conn {
 
 const peers = new Map(); // peerId -> { conn, infoHash }
 const swarms = new Map(); // infoHash -> Set<peerId>
-const stats = { startedAt: Date.now(), announces: 0, offersRelayed: 0, answersRelayed: 0, peakPeers: 0 };
+const stats = { startedAt: Date.now(), announces: 0, offersRelayed: 0, answersRelayed: 0, peakPeers: 0, lanOffers: 0 };
+
+// seeder 的 peerId 约定前缀（与 seeder/makePeerId.js、观众页统计口径一致）
+const SEEDER_PEER_PREFIX = /^-PM0400-SEED/;
 
 function swarmOf(infoHash) {
   let s = swarms.get(infoHash);
@@ -219,7 +230,24 @@ function pickTarget(infoHash, selfId) {
   if (!s || s.size <= 1) return null;
   const others = [...s].filter((id) => id !== selfId);
   if (!others.length) return null;
-  return peers.get(others[Math.floor(Math.random() * others.length)]) || null;
+  // 同源 IP 优先：整户共用一个公网出口 ⇒「同一 NAT 后的观众 + seeder」优先互相配对，
+  // 直接走局域网/hairpin，不占跨网带宽；远程观众 IP 不同，落到下面的随机兜底。
+  const selfIp = peers.get(selfId)?.ip;
+  const sameIp = selfIp ? others.filter((id) => peers.get(id)?.ip === selfIp) : [];
+  let pool = sameIp.length ? sameIp : others;
+  let prefer = null;
+  // 同一局域网里如果有 seeder，非 seeder 一侧优先连它：种子持有全部片，命中率最高。
+  if (sameIp.length && !SEEDER_PEER_PREFIX.test(selfId)) {
+    prefer = sameIp.find((id) => SEEDER_PEER_PREFIX.test(id)) || null;
+  }
+  if (prefer) pool = [prefer];
+  if (process.env.TRACKER_DEBUG_PICK) {
+    console.log(`[tracker] pick self=${selfId}(${selfIp || '?'}) others=${others.length} sameIp=${sameIp.length} pool=${pool.join(',')}`);
+  }
+  const chosen = pool[Math.floor(Math.random() * pool.length)];
+  const target = peers.get(chosen) || null;
+  if (target && sameIp.length) stats.lanOffers++;
+  return target;
 }
 
 function sendTo(peerId, msg) {
@@ -242,7 +270,7 @@ function onAnnounce(conn, msg) {
 
   const existing = peers.get(peerId);
   if (existing && existing.conn !== conn) existing.conn.destroy('replaced');
-  peers.set(peerId, { conn, infoHash });
+  peers.set(peerId, { conn, infoHash, ip: conn.remoteIp, peerId });
   swarmOf(infoHash).add(peerId);
   stats.peakPeers = Math.max(stats.peakPeers, peers.size);
 
@@ -253,7 +281,8 @@ function onAnnounce(conn, msg) {
       if (!target) break; // 没有对端可分，剩余 offer 丢弃（与 wt-tracker 一致）
       target.conn.sendJSON({ action: 'announce', info_hash: infoHash, peer_id: peerId, offer_id: o.offer_id, offer: o.offer });
       stats.offersRelayed++;
-      console.log(`[tracker] relay offer ${o.offer_id} -> ${target.peerId}`);
+      const lan = target.ip && target.ip === conn.remoteIp;
+      console.log(`[tracker] relay offer ${o.offer_id} -> ${target.peerId}${lan ? ' (same-ip)' : ''}`);
     }
   }
 
@@ -338,6 +367,7 @@ const server = http.createServer((req, res) => {
         announces: stats.announces,
         offersRelayed: stats.offersRelayed,
         answersRelayed: stats.answersRelayed,
+        lanOffersRelayed: stats.lanOffers,
         peakPeers: stats.peakPeers,
         uptimeSec: Math.round((Date.now() - stats.startedAt) / 1000),
       }),
