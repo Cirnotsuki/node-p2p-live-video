@@ -21,6 +21,17 @@ function startFfmpegLoop(cfg, { hlsDir }) {
     path.join(hlsDir, 'index.m3u8'),
   ];
 
+  let restarting = false; // 防重入：error/exit 双事件不重复调度
+  const schedule = (ms, why) => {
+    if (stopped || restarting) return;
+    restarting = true;
+    console.log(`[ffmpeg] ${why}，${ms / 1000} 秒后重启`);
+    setTimeout(() => {
+      restarting = false;
+      start();
+    }, ms);
+  };
+
   const start = () => {
     if (stopped) return;
     console.log('[ffmpeg] 启动，等待推流...');
@@ -28,16 +39,18 @@ function startFfmpegLoop(cfg, { hlsDir }) {
     try {
       ff = spawn(cfg.ffmpegPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
     } catch (err) {
-      console.error(`[ffmpeg] spawn 失败：${err.message}，10 秒后重试（检查 config.json 的 ffmpegPath）`);
-      setTimeout(start, 10000);
+      // 同步 throw（可执行文件路径解析失败等）
+      schedule(10000, `spawn 失败：${err.message}`);
       return;
     }
     ff.stderr.on('data', (d) => console.log(`[ffmpeg] ${String(d).trim()}`));
-    ff.on('error', (err) => console.error(`[ffmpeg] 进程错误：${err.message}`));
+    ff.on('error', (err) => {
+      // 异步 error（典型：ENOENT——ffmpeg 未安装/不在 PATH）。Windows 上 ENOENT 走这条不触发 exit，
+      // 之前只打日志导致保活循环死亡；现与 exit 同样走重试调度（装好 ffmpeg 后无需重启 home，自动恢复）
+      schedule(10000, `进程错误：${err.message}（检查 ffmpegPath 与 PATH）`);
+    });
     ff.on('exit', (code) => {
-      if (stopped) return;
-      console.log(`[ffmpeg] 退出(code=${code})，2 秒后重启`);
-      setTimeout(start, 2000);
+      schedule(2000, `退出(code=${code})`);
     });
   };
 
