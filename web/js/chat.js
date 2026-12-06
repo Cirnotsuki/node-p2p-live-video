@@ -36,11 +36,13 @@ async function loadMessages() {
 	midnight.setHours(0, 0, 0, 0);
 	try {
 		const res = await fetch(`${API_BASE}/messages?timestamp=${midnight.getTime()}&vid=${encodeURIComponent(VIEWER_ID)}`);
-		// 服务端在线人数（跨源需 exposeHeaders，见 server/index.js）；老服务端没有这个头就不动
-		const hv = res.headers.get('x-viewers');
-		const n = hv == null ? NaN : Number(hv);
-		if (viewerCountEl && Number.isFinite(n)) viewerCountEl.textContent = String(n);
-		const msgs = await res.json();
+		
+		const data = await res.json();
+		const msgs = data.msgs || [];
+		const viewer = Number(data.viewer) || 0;
+
+		if (viewerCountEl) viewerCountEl.textContent = String(viewer);
+
 		listEl.innerHTML =
 			msgs.map((m) => `<div class="message"><strong>${esc(m.uname)}</strong><span class="dt">${fmt(m.datetime)}</span><div>${esc(m.text)}</div></div>`).join('') ||
 			'<p style="color:#888">今天还没有消息</p>';
