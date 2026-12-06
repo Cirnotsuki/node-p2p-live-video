@@ -8,13 +8,8 @@ English | [简体中文](README.md)
 
 ## 架构总览
 
-```
-OBS ──RTMP──> 推流端本机                      云端服务器                          观众浏览器
-             ├─ home   切片(2s/片,epoch) ──sync──> ├─ server:3000  同步接收/镜像静态/聊天   ├─ web 观众页
-             │          (html/hls 本地留档)        │                (index.m3u8 动态生成)   │   hls.js + p2pml
-             └─ seeder 做种器 ──WebRTC DataChannel─┼─ tracker:8100  offer/answer 信令中继 ←┤   互为 peer 供片
-                                                   └─ IIS:80        观众页站点根
-```
+<img width="1774" height="887" alt="image" src="https://github.com/user-attachments/assets/4c9b48b7-b6d9-480f-b06b-bb8b880f53e0" />
+
 
 - **HTTP 兜底**：所有观众都能从云端镜像拉到分片（`ACAO=*`，跨域可用）——P2P 不可用时播放不中断；
 - **P2P 加速**：观众之间互相供片，命中率实时显示（`P2P块:xxxx（xx%）`），占比越高服务器越省；
