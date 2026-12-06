@@ -23,30 +23,42 @@ npm start
 | `maxPeers` | 20 | 并发 Peer 软上限 |
 | `iceServers` | Google/Cloudflare STUN | 打洞用；无公网 IP 且打洞失败时需 TURN |
 
-## 防火墙（重要：跨网打洞的前提）
+## 防火墙（入站 UDP 被拦 = 入站 offer 全灭）
 
-werift 在本机监听**随机 UDP 端口**，等待观众发来的 ICE 打洞探测包。Windows 防火墙默认会拦 node.exe 的入站 UDP ⇒ **入站 offer 全部「等待入站通道超时」**（出站方向的 offer 不受影响）。
+seeder 在本机用 werift 监听**随机 UDP 端口**，等观众发来的 ICE 探测包。Windows 防火墙默认拦 node.exe 的入站 UDP，症状是**只出不进**：
 
-> **2026-12-05 实测**：本机 `p2p-seeder-UDP` 规则已绑真实 node 路径、UDP/任意端口/任意 profile 放行，STUN 也能拿到 `srflx` 候选 ⇒ 当天那次「入站全灭」**既不是防火墙也不是 STUN**，别再按这两条排查。实测记录与剩余未知见 [`docs/2026-12-05-seeder入站超时定位.md`](../docs/2026-12-05-seeder入站超时定位.md)，诊断工具见文末。
+- seeder 主动发的 offer **全都能连**（自己发出去的包，回包有 conntrack 放行）；
+- 观众发来的 offer **永远停在 `ICE 状态: checking`**，20 秒后 `应答 offer 失败（in-xxxx）：等待入站通道超时`；
+- 对方的候选甚至能解析到内网地址（`对方 mDNS：xxxx…→192.168.31.x`），说明网络可达，就是本机入站被挡。
 
-⚠️ **nvm 符号链接坑（实测踩过）**：nvm 的 `C:\nvm4w\nodejs` 目录是**符号链接**，Windows 防火墙的 `-Program` 按**真实进程映像路径**匹配——用符号路径写的规则**形同虚设**（规则存在但不生效）。必须先查真实路径再写规则：
+### 一条命令修复（在跑 seeder 的那台机器上）
 
-```powershell
-# 查真实路径（示例输出 C:\Users\Administrator\AppData\Local\nvm\v24.12.0\node.exe）
-(Get-Item "C:\nvm4w\nodejs\node.exe").Target
+**最省事：双击仓库根目录的 `allow-firewall.bat`** —— 自提权后一次性放通
+`node.exe` 入站 UDP（WebRTC，随机端口）＋ 本机服务端口 1935/8000/3000/8100/8080（入站 TCP）。
 
-# 按真实路径加规则（管理员 PowerShell；nvm 切换版本后路径变化，需重新生成！）
-New-NetFirewallRule -DisplayName "p2p-seeder-UDP" -Direction Inbound -Protocol UDP -Program "C:\Users\Administrator\AppData\Local\nvm\v24.12.0\node.exe" -Action Allow
-```
+也可以只修 WebRTC 那条（不影响其它端口），把 `tools/fix-seeder-firewall.ps1` 和两个启动器拷到仓库的 `tools\` 下，二选一：
 
-**决定性兜底测试**（上面规则加了仍超时时用——全程序入站 UDP 临时放行，验证后立刻删）：
+- **双击 `tools\fix-seeder-firewall.bat`** —— 检查并修复（会自己申请管理员权限，跑完窗口停住）；
+- 命令行：`powershell -NoProfile -ExecutionPolicy Bypass -File tools\fix-seeder-firewall.ps1`
 
-```powershell
-New-NetFirewallRule -DisplayName "p2p-test-UDP-all" -Direction Inbound -Protocol UDP -Action Allow
-Remove-NetFirewallRule -DisplayName "p2p-test-UDP-all"   # 验证完删除
-```
+非管理员启动时脚本会自己提权重开一个窗口（`-NoExit`，能看到完整输出），当前窗口直接结束。
 
-> 全放行测试通过 = 防火墙结案；仍超时 = 排除防火墙，走 NAT 路线（路由器端口转发/DMZ 或 TURN 兜底，P20 采集项）。
+脚本做三件事：① 定位 node 的**真实映像路径**（nvm 的 `C:\nvm4w\nodejs` 是符号链接，防火墙按真实路径匹配，
+用链接路径写的规则**存在但不生效**）；② 检查 / 重建 `p2p-seeder-UDP` 规则（入站 UDP、任意端口、任意 profile、Allow）；
+③ 列出本机相关规则供对照。脚本幂等，可反复执行；**nvm 换版本后路径会变，再跑一次即可**。
+
+### 决定性归因（规则加了仍超时时用）
+
+- **双击 `tools\test-seeder-firewall.bat`**（= 加 `-TestAll`），或命令行
+  `powershell -NoProfile -ExecutionPolicy Bypass -File tools\fix-seeder-firewall.ps1 -TestAll`
+
+临时全放行入站 UDP → 按提示重启 seeder → 观察 `in-` 会话：
+出现 `[in-xxxx] 连接状态: connected` = **防火墙结案**；仍超时 = 排除防火墙，转 NAT / 打洞（单层 NAT 或 TURN 兜底）。
+回车后脚本会自动删除测试规则。
+
+> **2026-12-06 实测**：推流机 `.155` 上出站 4 条会话全通、供片 27 片，入站 20+ 次全部超时，
+> 且对方 mDNS 解析到 `192.168.31.183`（同网段）⇒ 网络可达、纯粹是本机入站被拦，正是这套脚本要修的。
+> 更早一次的记录（`.183` 上规则正确却仍失败）见 [`docs/2026-12-05-seeder入站超时定位.md`](../docs/2026-12-05-seeder入站超时定位.md)。
 
 ## 日志
 
