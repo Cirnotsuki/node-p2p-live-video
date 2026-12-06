@@ -26,6 +26,9 @@ function loadConfig(argv) {
     path: '/*',
     maxOffers: 20,
     announceInterval: 30,
+    preferSameIp: false, // 同来源 IP 加权优先（默认关：同公网 IP ≠ 同局域网，双层 NAT/CGNAT 下会误判）
+    sameIpWeight: 4, // 同 IP 对端的基础权重（preferSameIp=true 时生效；1 = 与其他人等权）
+    seederWeight: 2, // 同 IP 组内 seeder 的额外倍率（不再硬选，只加权）
     allowOrigins: [],
     idleTimeout: 240,
     maxPayloadLength: 65536,
@@ -43,6 +46,9 @@ function loadConfig(argv) {
       idleTimeout: srv.websockets?.idleTimeout ?? defaults.idleTimeout,
       maxOffers: raw.tracker?.maxOffers ?? defaults.maxOffers,
       announceInterval: raw.tracker?.announceInterval ?? defaults.announceInterval,
+      preferSameIp: raw.tracker?.preferSameIp ?? defaults.preferSameIp,
+      sameIpWeight: raw.tracker?.sameIpWeight ?? defaults.sameIpWeight,
+      seederWeight: raw.tracker?.seederWeight ?? defaults.seederWeight,
       allowOrigins: raw.websocketsAccess?.allowOrigins ?? defaults.allowOrigins,
     };
   }
@@ -58,6 +64,9 @@ function loadConfig(argv) {
       idleTimeout: t.idleTimeout ?? defaults.idleTimeout,
       maxOffers: t.maxOffers ?? defaults.maxOffers,
       announceInterval: t.announceInterval ?? defaults.announceInterval,
+      preferSameIp: t.preferSameIp ?? defaults.preferSameIp,
+      sameIpWeight: t.sameIpWeight ?? defaults.sameIpWeight,
+      seederWeight: t.seederWeight ?? defaults.seederWeight,
       allowOrigins: t.allowOrigins ?? defaults.allowOrigins,
     };
   } catch (e) {
@@ -230,23 +239,37 @@ function pickTarget(infoHash, selfId) {
   if (!s || s.size <= 1) return null;
   const others = [...s].filter((id) => id !== selfId);
   if (!others.length) return null;
-  // 同源 IP 优先：整户共用一个公网出口 ⇒「同一 NAT 后的观众 + seeder」优先互相配对，
-  // 直接走局域网/hairpin，不占跨网带宽；远程观众 IP 不同，落到下面的随机兜底。
+  // 加权抽签（不再有「必须选谁」的硬规则）：
+  //   同来源 IP 基础权重 sameIpWeight，同组内的 seeder 再乘 seederWeight；
+  //   preferSameIp=false 时所有权重都是 1 ⇒ 完全均匀随机。
+  // 为什么不硬选：同公网 IP 在双层 NAT / CGNAT 下可能够不到（见 docs/2026-12-06-局域网优先配对.md），
+  // 硬选会把 offer 全喂给连不上的对端；加权则「多数发给同户、偶尔漏给跨网」，两边都不饿死。
   const selfIp = peers.get(selfId)?.ip;
-  const sameIp = selfIp ? others.filter((id) => peers.get(id)?.ip === selfIp) : [];
-  let pool = sameIp.length ? sameIp : others;
-  let prefer = null;
-  // 同一局域网里如果有 seeder，非 seeder 一侧优先连它：种子持有全部片，命中率最高。
-  if (sameIp.length && !SEEDER_PEER_PREFIX.test(selfId)) {
-    prefer = sameIp.find((id) => SEEDER_PEER_PREFIX.test(id)) || null;
-  }
-  if (prefer) pool = [prefer];
+  const selfIsSeeder = SEEDER_PEER_PREFIX.test(selfId);
+  const weighted = others.map((id) => {
+    const p = peers.get(id);
+    let w = 1;
+    if (CFG.preferSameIp && selfIp && p && p.ip === selfIp) {
+      w = Math.max(1, CFG.sameIpWeight);
+      if (!selfIsSeeder && SEEDER_PEER_PREFIX.test(id)) w *= Math.max(1, CFG.seederWeight);
+    }
+    return { id, w };
+  });
+  const total = weighted.reduce((sum, x) => sum + x.w, 0);
   if (process.env.TRACKER_DEBUG_PICK) {
-    console.log(`[tracker] pick self=${selfId}(${selfIp || '?'}) others=${others.length} sameIp=${sameIp.length} pool=${pool.join(',')}`);
+    console.log(`[tracker] pick self=${selfId}(${selfIp || '?'}) candidates=${weighted.map((x) => `${x.id}:${x.w}`).join(',')}`);
   }
-  const chosen = pool[Math.floor(Math.random() * pool.length)];
-  const target = peers.get(chosen) || null;
-  if (target && sameIp.length) stats.lanOffers++;
+  let r = Math.random() * total;
+  let chosen = weighted[weighted.length - 1];
+  for (const x of weighted) {
+    r -= x.w;
+    if (r <= 0) {
+      chosen = x;
+      break;
+    }
+  }
+  const target = peers.get(chosen.id) || null;
+  if (target && selfIp && target.ip === selfIp) stats.lanOffers++;
   return target;
 }
 
@@ -394,7 +417,7 @@ setInterval(() => {
 
 server.listen(CFG.port, CFG.host, () => {
   console.log(`[tracker] wt-tracker-lite 就绪 ws://${CFG.host}:${CFG.port}${CFG.path === '/*' ? '' : CFG.path}`);
-  console.log(`[tracker] 参数：interval=${CFG.announceInterval}s maxOffers=${CFG.maxOffers} 允许来源=${CFG.allowOrigins.length ? CFG.allowOrigins.join(',') : '不限'}`);
+  console.log(`[tracker] 参数：interval=${CFG.announceInterval}s maxOffers=${CFG.maxOffers} 同IP优先=${CFG.preferSameIp ? `on(权重 ${CFG.sameIpWeight}×/seeder ${CFG.seederWeight}×)` : 'off(均匀随机)'} 允许来源=${CFG.allowOrigins.length ? CFG.allowOrigins.join(',') : '不限'}`);
 });
 
 process.on('SIGINT', () => {

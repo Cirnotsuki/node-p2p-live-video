@@ -75,6 +75,9 @@ module.exports = {
     idleTimeout: 240, // 无活动超时（秒），超时断开、浏览器自动重连
     announceInterval: 30, // 下发给客户端的 announce 间隔（秒）
     maxOffers: 20, // 单次 announce 最多中继的 offer 数
+    preferSameIp: false, // 【可选】同来源 IP 加权配对；默认 false=均匀随机（双层 NAT/CGNAT 下同 IP 不可信）
+    sameIpWeight: 4, // 【可选】同 IP 对端权重（1 = 与其他人等权）
+    seederWeight: 2, // 【可选】同 IP 组内 seeder 的额外倍率（加权，不硬选）
     allowOrigins: [], // 【可选】空 = 不限来源；生产填 ['http://<云端IP>']
   },
 
