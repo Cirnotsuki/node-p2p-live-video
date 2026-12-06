@@ -119,9 +119,3 @@ English | [简体中文](README.md)
 - `docs/开发路线-源站搬家与node原生做种.md` —— M1~M4 里程碑与选型裁决
 - `protocol-research/WIRE-PROTOCOL.md` —— p2pml 线协议规格（【源码确认】级，seeder 实现依据）
 - `AGENTS.md` —— Agent 会话约定（配置纪律 / git 手动 / 生产只读等）
-
-## 约定
-
-- git add/commit/push **主人手动**；Agent 只改文件并汇报提交点；
-- `C:\www` 旧生产目录只读；云端服务启停主人手动（bat 双窗口）；
-- 凭据只在 `config.js`；测试用 `?swarm=` 参数隔离，禁连生产 swarm。
