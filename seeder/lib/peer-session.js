@@ -64,13 +64,25 @@ const STATS = {
 	kind1Recv: 0, // 收到的分片请求数
 	segSent: 0, // 成功供片的分片数
 	bytesSent: 0, // 实际发出的分片字节数（不含协议帧）
+	lanSegSent: 0, // 其中走「局域网直连」供片的分片数（同户观众，不占跨网带宽）
+	lanBytesSent: 0,
 	sessionsClosed: 0,
 	relaySessions: 0, // 选中路径含 relay 的会话数（判断是否真在用 TURN）
 };
 
+// 私有地址判定：内网 / 回环 / 链路本地 / 唯一本地 —— 区分「局域网直连供片」与「跨网供片」
+function isPrivateAddress(ip) {
+	if (!ip) return false;
+	const a = String(ip);
+	if (a.includes(':')) return /^(fe80|fc|fd|::1)/i.test(a);
+	const p = a.split('.').map(Number);
+	if (p.length !== 4 || p.some((n) => Number.isNaN(n))) return false;
+	return p[0] === 10 || p[0] === 127 || (p[0] === 192 && p[1] === 168) || (p[0] === 172 && p[1] >= 16 && p[1] <= 31);
+}
+
 // 取「最终选中的候选对」：pc.dtlsTransports[].iceTransport.getSelectedCandidatePair()
 // 返回 {local:{type,host,port,protocol}, remote:{...}}；未提名/未连通时为 null。
-// 这条是计划里的关键指标：connected 只说明连通，选中的是 host / srflx / relay 才说明走的哪条路。
+// lan=true 表示两端都是私有地址 ⇒ 走局域网/本机直连（不是跨网，也不经 TURN）。
 function selectedPairSummary(pc) {
 	try {
 		for (const t of (pc && pc.dtlsTransports) || []) {
@@ -79,7 +91,12 @@ function selectedPairSummary(pc) {
 			const pair = ice.getSelectedCandidatePair();
 			if (!pair || !pair.local || !pair.remote) continue;
 			const f = (c) => `${c.type || '?'}=${c.host || c.address || '?'}:${c.port || '?'}/${c.protocol || 'udp'}`;
-			return { text: `${f(pair.local)} ↔ ${f(pair.remote)}`, relay: pair.local.type === 'relay' || pair.remote.type === 'relay' };
+			const lan = isPrivateAddress(pair.local.host || pair.local.address) && isPrivateAddress(pair.remote.host || pair.remote.address);
+			return {
+				text: `${f(pair.local)} ↔ ${f(pair.remote)}`,
+				relay: pair.local.type === 'relay' || pair.remote.type === 'relay',
+				lan,
+			};
 		}
 	} catch (e) {
 		/* 统计 API 变化不影响连接 */
@@ -167,8 +184,9 @@ class PeerSession {
 		if (!pair) return;
 		this.pairLogged = true;
 		this.pairText = pair.text;
+		this.pairLan = pair.lan; // 局域网直连标记（供片时用来区分是否走本户网络）
 		if (pair.relay) STATS.relaySessions++;
-		this.log(`选中路径: ${pair.text}${pair.relay ? '（relay，走 TURN 中继）' : ''}`);
+		this.log(`选中路径: ${pair.text}${pair.relay ? '（relay，走 TURN 中继）' : pair.lan ? '（局域网直连）' : '（跨网直连）'}`);
 	}
 
 	// kind 0 公告：告诉对方我持有哪些分片（l = 纪元列表；供片方不填 p）
@@ -215,10 +233,14 @@ class PeerSession {
 			// 直发不经过官方 onChunkUploaded 回调，字节数要自己记（否则心跳永远 0.0MB）
 			STATS.segSent++;
 			STATS.bytesSent += data.length;
+			if (this.pairLan) {
+				STATS.lanSegSent++;
+				STATS.lanBytesSent += data.length;
+			}
 			this.stats.segSent++;
 			this.stats.bytesSent += data.length;
 			this.onUploadedBytes && this.onUploadedBytes(data.length);
-			if (this.servedCount++ < 3) this.log(`供片 seg_${cmd.i} ${data.length}B 已发`);
+			if (this.servedCount++ < 3) this.log(`供片 seg_${cmd.i} ${data.length}B 已发${this.pairLan ? '（内网）' : ''}`);
 			return;
 		}
 		if (cmd.c === 5) {

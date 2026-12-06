@@ -182,7 +182,7 @@ const iceServers = sc.iceServers || [{ urls: 'stun:stun.l.google.com:19302' }];
 		}
 		out(
 			`[seeder] 心跳 在线:${open}（入${inOpen}/出${outOpen}） 会话:${sessions.size} 在途offer:${pendingOffers.size} 入站中:${inboundInFlight} | ` +
-				`kind0 发:${STATS.kind0Sent} 收:${STATS.kind0Recv} kind1收:${STATS.kind1Recv} 供片:${STATS.segSent}片 上传:${(STATS.bytesSent / 1048576).toFixed(1)}MB relay会话:${STATS.relaySessions}`,
+				`kind0 发:${STATS.kind0Sent} 收:${STATS.kind0Recv} kind1收:${STATS.kind1Recv} 供片:${STATS.segSent}片 上传:${(STATS.bytesSent / 1048576).toFixed(1)}MB（其中内网:${STATS.lanSegSent}片/${(STATS.lanBytesSent / 1048576).toFixed(1)}MB） relay会话:${STATS.relaySessions}`,
 		);
 	}, 30000);
 
