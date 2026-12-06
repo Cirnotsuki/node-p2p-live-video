@@ -36,18 +36,18 @@ async function loadMessages() {
 	midnight.setHours(0, 0, 0, 0);
 	try {
 		const res = await fetch(`${API_BASE}/messages?timestamp=${midnight.getTime()}&vid=${encodeURIComponent(VIEWER_ID)}`);
-		
+
 		const data = await res.json();
 		const msgs = data.msgs || [];
-		const viewer = Number(data.viewer) || 0;
-
-		if (viewerCountEl) viewerCountEl.textContent = String(viewer);
+		const viewerCount = Number(data.viewers) || 0;
+		if (viewerCountEl) viewerCountEl.textContent = String(viewerCount);
 
 		listEl.innerHTML =
 			msgs.map((m) => `<div class="message"><strong>${esc(m.uname)}</strong><span class="dt">${fmt(m.datetime)}</span><div>${esc(m.text)}</div></div>`).join('') ||
 			'<p style="color:#888">今天还没有消息</p>';
 		listEl.scrollTop = listEl.scrollHeight;
 	} catch (e) {
+		console.error(e);
 		/* 聊天失败不影响观影 */
 	}
 }

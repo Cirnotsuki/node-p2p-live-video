@@ -174,6 +174,23 @@ class TrackerClient {
 			if (!this.stopped) this.connect();
 		}, delay);
 	}
+
+	// —— 连接健康检查（看门狗）——
+	// 为什么需要：WS 可能「半开」——对端重启/网络切换时不一定会触发 close 事件，
+	// 于是 seeder 静默掉出 swarm：不再 announce、观众也不再收到它的 offer，表现为「找不到种子」。
+	isConnected() {
+		return !!(this.ws && this.ws.readyState === 1);
+	}
+
+	// 由外部定时器每秒/每 30s 调用：未连接就重连（connect 自身有防重入）
+	ensureConnected() {
+		if (this.stopped) return false;
+		if (this.isConnected()) return true;
+		if (this.connecting) return false;
+		this.log('看门狗：tracker 未连接，主动重连');
+		this.connect();
+		return false;
+	}
 }
 
 module.exports = { TrackerClient };

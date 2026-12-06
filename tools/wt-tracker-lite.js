@@ -227,6 +227,7 @@ function dropPeer(peerId) {
   const p = peers.get(peerId);
   if (!p) return;
   peers.delete(peerId);
+  for (const k of rrCursor.keys()) if (k.endsWith(`|${peerId}`)) rrCursor.delete(k); // 顺带清轮转游标
   const s = swarms.get(p.infoHash);
   if (s) {
     s.delete(peerId);
@@ -234,41 +235,29 @@ function dropPeer(peerId) {
   }
 }
 
+// 轮转游标：key = infoHash|announcerPeerId，值为下一个要投的序号。
+// 为什么不用纯随机：随机会导致「连续多轮都抽不到某个对端」——seeder 的 offer 轮不到新观众、
+// 观众的 offer 轮不到 seeder，双方都表现为「等不到对方」。轮转保证一轮内的 offer 依次覆盖不同对端。
+const rrCursor = new Map();
+
 function pickTarget(infoHash, selfId) {
   const s = swarms.get(infoHash);
   if (!s || s.size <= 1) return null;
   const others = [...s].filter((id) => id !== selfId);
   if (!others.length) return null;
-  // 加权抽签（不再有「必须选谁」的硬规则）：
-  //   同来源 IP 基础权重 sameIpWeight，同组内的 seeder 再乘 seederWeight；
-  //   preferSameIp=false 时所有权重都是 1 ⇒ 完全均匀随机。
-  // 为什么不硬选：同公网 IP 在双层 NAT / CGNAT 下可能够不到（见 docs/2026-12-06-局域网优先配对.md），
-  // 硬选会把 offer 全喂给连不上的对端；加权则「多数发给同户、偶尔漏给跨网」，两边都不饿死。
+  // 排序：同来源 IP 的对端排前面（preferSameIp 开启时），其余随后；再按游标逐个取。
   const selfIp = peers.get(selfId)?.ip;
-  const selfIsSeeder = SEEDER_PEER_PREFIX.test(selfId);
-  const weighted = others.map((id) => {
-    const p = peers.get(id);
-    let w = 1;
-    if (CFG.preferSameIp && selfIp && p && p.ip === selfIp) {
-      w = Math.max(1, CFG.sameIpWeight);
-      if (!selfIsSeeder && SEEDER_PEER_PREFIX.test(id)) w *= Math.max(1, CFG.seederWeight);
-    }
-    return { id, w };
-  });
-  const total = weighted.reduce((sum, x) => sum + x.w, 0);
+  const sameIp = CFG.preferSameIp && selfIp ? others.filter((id) => peers.get(id)?.ip === selfIp) : [];
+  const rest = others.filter((id) => !sameIp.includes(id));
+  const ordered = [...sameIp, ...rest];
+  const key = `${infoHash}|${selfId}`;
+  const cursor = rrCursor.get(key) || 0;
+  rrCursor.set(key, (cursor + 1) % ordered.length);
+  const chosen = ordered[cursor % ordered.length];
   if (process.env.TRACKER_DEBUG_PICK) {
-    console.log(`[tracker] pick self=${selfId}(${selfIp || '?'}) candidates=${weighted.map((x) => `${x.id}:${x.w}`).join(',')}`);
+    console.log(`[tracker] pick self=${selfId}(${selfIp || '?'}) cursor=${cursor} ordered=${ordered.join(',')} -> ${chosen}`);
   }
-  let r = Math.random() * total;
-  let chosen = weighted[weighted.length - 1];
-  for (const x of weighted) {
-    r -= x.w;
-    if (r <= 0) {
-      chosen = x;
-      break;
-    }
-  }
-  const target = peers.get(chosen.id) || null;
+  const target = peers.get(chosen) || null;
   if (target && selfIp && target.ip === selfIp) stats.lanOffers++;
   return target;
 }

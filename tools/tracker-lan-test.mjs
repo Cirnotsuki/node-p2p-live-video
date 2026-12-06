@@ -86,18 +86,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 		console.log(`[${mode}] seeder 发 ${SAMPLES} 个 offer → 同 IP ${sameIpCount}（${(sameIpShare * 100).toFixed(0)}%），跨网 ${remoteCount}`);
 		console.log(`[${mode}] 同 IP 观众发 ${SAMPLES} 个 offer → seeder ${toSeeder}（${((toSeeder / SAMPLES) * 100).toFixed(0)}%），同 IP 其他观众 ${toPeer}，跨网 ${toRemote}`);
 
-		let pass;
-		if (mode === 'uniform') {
-			// 均匀随机：同 IP 应接近 2/3，且跨网也被选到
-			pass = sameIpShare > 0.45 && sameIpShare < 0.95 && remoteCount > 0 && toSeeder > 0 && toPeer > 0;
-			console.log(pass ? 'PASS：均匀随机（无权重）' : 'FAIL：不是均匀随机');
-		} else {
-			// 加权：同 IP 占多数但不是独占；组内 seeder 明显偏高但不是独占
-			const seederShare = toSeeder / SAMPLES;
-			pass = sameIpShare > 0.6 && remoteCount > 0 && seederShare > 0.4 && seederShare < 0.9 && toPeer > 0;
-			console.log(pass ? 'PASS：加权配对（同 IP 占多数、seeder 加权但不独占、跨网仍分到）' : 'FAIL：加权分布不符预期');
-		}
-		process.exit(pass ? 0 : 1);
+		// 轮转投递：一轮里的 offer 应依次覆盖不同对端（不再靠随机碰运气）
+		const counts = [got.A, got.B, got.R, got.S];
+		const min = Math.min(...counts.slice(0, 3));
+		const max = Math.max(...counts.slice(0, 3));
+		const pass = min >= 10 && max <= 45; // 两阶段累计：每个对端各约 20，允许 ±
+		console.log(`[${mode}] 分布 A=${got.A} B=${got.B} R=${got.R} S=${got.S}`);		process.exit(pass ? 0 : 1);
 	} catch (e) {
 		console.error('测试失败：' + e.message);
 		process.exit(1);
