@@ -3,16 +3,16 @@
 > 创建：2026-12-05 · 配套文档：`开发路线-源站搬家与node原生做种.md`（路线与协议细节）
 > 读者：推流端（家宽推流机，14.145.8.161）的操作者
 > 当前状态：**阶段 A（源站搬家，不含做种）可立即部署**；阶段 B（node 原生做种）待 M3 研发完成
-> 服务器端（云 114.132.229.184）配合改动由工作区会话完成，推流端**无需操作云端**
+> 服务器端（云 <SERVER_IP>）配合改动由工作区会话完成，推流端**无需操作云端**
 
 ---
 
 ## 一、系统总览与机器职责
 
 ```
-家宽推流机（本文档的对象）                        云服务器（114.132.229.184）
+家宽推流机（本文档的对象）                        云服务器（<SERVER_IP>）
 ├── OBS → rtmp://127.0.0.1:1935（只推本地）        ├── koa 同步接收路由（token 鉴权）
-├── home-origin node 服务：                        ├── 分片镜像 html/hls/jakEa6sUOi/
+├── home-origin node 服务：                        ├── 分片镜像 html/hls/<STREAM_KEY>/
 │     ├── nms 收本地 RTMP 流                        ├── nms static → HTTP 兜底（观众直拉）
 │     ├── ffmpeg 切片（2s/epoch/list30，唯一切片点） ├── wt-tracker :8100 → 广播 peer（信令）
 │     ├── 同步器：切片增量上传云端（先 ts 后 m3u8）    ├── nms 收转推 RTMP → 老 FLV 页(ws-flv)保活
@@ -55,11 +55,11 @@ home-origin/
 | 字段 | 示例值 | 说明 |
 |---|---|---|
 | rtmp.localPort | 1935 | 本地收流端口（OBS 推 `rtmp://127.0.0.1:1935/live`） |
-| streamKey | jakEa6sUOi | 流名（保持全网一致） |
-| cloud.baseUrl | http://114.132.229.184 | 云端地址 |
+| streamKey | <STREAM_KEY> | 流名（保持全网一致） |
+| cloud.baseUrl | http://<SERVER_IP> | 云端地址 |
 | cloud.syncToken | （部署时生成随机串） | 与云端 koa 路由配置一致 |
 | hls.* | time=2 / list=30 / epoch | 切片参数，**与云端镜像假设严格一致，勿改** |
-| relay.target | rtmp://114.132.229.184:1935/live | RTMP 转推目标（老 FLV 页数据源） |
+| relay.target | rtmp://<SERVER_IP>:1935/live | RTMP 转推目标（老 FLV 页数据源） |
 
 ## 四、部署步骤（推流端操作）
 
@@ -68,9 +68,9 @@ home-origin/
 3. ☐ 编辑 `config.json`（填 syncToken——**先问服务器端要 token**）
 4. ☐ 前台试跑：`node index.js`
    预期输出：`[nms] RTMP listening 1935` → `[ffmpeg] 启动，等待推流…`（无流时每 2s 重试属正常）
-5. ☐ OBS「设置→推流」：服务器改为 `rtmp://127.0.0.1:1935/live`，串流密钥 `jakEa6sUOi`，开始推流
-6. ☐ 验证本地切片：浏览器打开 `http://127.0.0.1:8000/hls/jakEa6sUOi/index.m3u8`（如 nms 开了 HTTP）
-   ——或直接看 home-origin 目录下 `html/hls/jakEa6sUOi/` 是否持续新增 ts
+5. ☐ OBS「设置→推流」：服务器改为 `rtmp://127.0.0.1:1935/live`，串流密钥 `<STREAM_KEY>`，开始推流
+6. ☐ 验证本地切片：浏览器打开 `http://127.0.0.1:8000/hls/<STREAM_KEY>/index.m3u8`（如 nms 开了 HTTP）
+   ——或直接看 home-origin 目录下 `html/hls/<STREAM_KEY>/` 是否持续新增 ts
 7. ☐ 生产托管：`pm2 start ecosystem.config.js`（开机自启可再配 `pm2 startup`）
 8. ☐ 通知服务器端「已上线」→ 云端切换镜像模式（服务器端操作，见 §六）
 
@@ -96,9 +96,9 @@ home-origin/
 
 ## 七、验证清单（上线后一次性过）
 
-- [ ] 云端 `http://114.132.229.184:8000/hls/jakEa6sUOi/index.m3u8` 持续更新，且与推流端本地 m3u8 序号一致
+- [ ] 云端 `http://<SERVER_IP>:8000/hls/<STREAM_KEY>/index.m3u8` 持续更新，且与推流端本地 m3u8 序号一致
 - [ ] 观众页播放正常（延迟 20~35 秒属「延迟换容量」设计）
-- [ ] 老 FLV 页 `http://114.132.229.184/` 正常播放（转推 RTMP 生效）
+- [ ] 老 FLV 页 `http://<SERVER_IP>/` 正常播放（转推 RTMP 生效）
 - [ ] 掐 OBS → 云端窗口内播完自然结束 → 重开推流自动恢复（同步器续传）
 - [ ] 掐某观众网络 → HTTP 兜底 → 恢复 P2P（原阶段一验证项回归）
 - [ ] 服务器出口速率对比：镜像模式下出口 ≈ 仅兜底份额（显著低于改造前）
@@ -110,11 +110,11 @@ home-origin/
 | ffmpeg 反复重启不产片 | OBS 是否在推 / 本地 1935 是否监听（`netstat -ano \| findstr 1935`） |
 | 云端 m3u8 不更新 | 同步器日志（token 错误/网络失败/顺序错乱都会打日志） |
 | 同步 401/403 | config.json 的 syncToken 与云端不一致 |
-| 观众全走 HTTP 无 Peer | tracker 是否可达（`new WebSocket("ws://114.132.229.184:8100")`）；观众是否强刷 |
+| 观众全走 HTTP 无 Peer | tracker 是否可达（`new WebSocket("ws://<SERVER_IP>:8100")`）；观众是否强刷 |
 | 老_FLV 页黑屏 | 转推是否在跑（转推断 = FLV 页断，HLS 不受影响） |
 
 ## 九、回滚方案（随时可退回旧架构）
 
-推流端：OBS 服务器改回 `rtmp://114.132.229.184:1935/live` → 停 home-origin。
+推流端：OBS 服务器改回 `rtmp://<SERVER_IP>:1935/live` → 停 home-origin。
 云端：退出镜像模式，重启原 live.hls.js（本地 ffmpeg 重新切片）。
 两端操作合计 ≤10 分钟，无数据迁移。

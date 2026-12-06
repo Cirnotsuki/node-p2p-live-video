@@ -18,10 +18,10 @@ P2P 优先直连家宽 seeder，失败走云端 HTTP。
 ## 1. 目标架构（定稿）
 
 ```
-家宽推流机（14.145.8.161，新源站）                   云服务器（114.132.229.184）
+家宽推流机（14.145.8.161，新源站）                   云服务器（<SERVER_IP>）
 ├── OBS → rtmp://127.0.0.1:1935                     ├── wt-tracker :8100（已编译，广播 peer）
 ├── home-origin（node 服务，本项目核心）：            ├── koa 同步接收路由（token 鉴权）
-│     ├── nms 收 OBS 流（复用 node-media-server）     │     → 镜像写入 html/hls/jakEa6sUOi/
+│     ├── nms 收 OBS 流（复用 node-media-server）     │     → 镜像写入 html/hls/<STREAM_KEY>/
 │     ├── ffmpeg 切片（2s 片、epoch 序号、list 30）   ├── nms static → HTTP 兜底（与源站序号一致）
 │     ├── 同步器：ts 先行、m3u8 随后、删除同步         ├── nms 收家宽转推 RTMP → 老 FLV 页(ws-flv)保活
 │     ├── RTMP 转推：-f flv → 云端（老页数据源）       └── koa 老聊天/接口不动
@@ -58,7 +58,7 @@ P2P 优先直连家宽 seeder，失败走云端 HTTP。
 - [ ] 同步器设计（详见 §6）：上传队列严格「ts 先于其 m3u8」、token 鉴权、
   失败重试退避、删除跟随源站、断线后按云端缺失清单补传
 - [ ] 云端 koa：`POST /sync/upload`（token + 白名单后缀 .ts/.m3u8 + 大小上限）
-  写入 html/hls/jakEa6sUOi/；`DELETE`/清理跟随源站信令
+  写入 html/hls/<STREAM_KEY>/；`DELETE`/清理跟随源站信令
 - [ ] 云端切镜像模式：live.hls.js 的 ffmpeg 退役（避免两套序号），
   nms 保留（static + 收转推 RTMP 服务老 FLV 页）
 - [ ] 验收：云端 m3u8 持续更新且序号与源站一致；老 FLV 页正常；
@@ -66,7 +66,7 @@ P2P 优先直连家宽 seeder，失败走云端 HTTP。
 
 ### M2 信令自主（0.5 天，阶段二断点复活）
 - [ ] wt-tracker 启动（pm2）+ 云安全组/系统防火墙两层放行 8100
-- [ ] p2p/index.html `announceTrackers` 切 `ws://114.132.229.184:8100`
+- [ ] p2p/index.html `announceTrackers` 切 `ws://<SERVER_IP>:8100`
   （保留公共 tracker 兜底双写一周）
 - [ ] 验收：Peer 连上日志 trackerUrl 为自建
 

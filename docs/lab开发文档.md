@@ -85,7 +85,7 @@
              WebRTC P2P 分发
 
 
-云服务器（114.132.229.184）
+云服务器（<SERVER_IP>）
 │
 ├── IIS :80
 │    └── 现有观众页面
@@ -296,7 +296,7 @@ protocol.js
 现有信令：
 
 ```text
-ws://114.132.229.184:8100
+ws://<SERVER_IP>:8100
 ```
 
 服务器使用已经编译好的 wt-tracker。
@@ -435,7 +435,7 @@ rtmp://127.0.0.1:1935/live
 流密钥：
 
 ```text
-jakEa6sUOi
+<STREAM_KEY>
 ```
 
 FFmpeg 参数必须继承当前生产配置：
@@ -460,7 +460,7 @@ hls_flags = delete_segments+independent_segments+program_date_time
 切片路径：
 
 ```text
-home-origin/html/hls/jakEa6sUOi/
+home-origin/html/hls/<STREAM_KEY>/
 ```
 
 ## 4.2 SegmentStore
@@ -539,7 +539,7 @@ POST /sync/delete
 文件只能写入：
 
 ```text
-C:\www\html\hls\jakEa6sUOi\
+C:\www\html\hls\<STREAM_KEY>\
 ```
 
 不能允许客户端自行指定任意文件路径。
@@ -644,7 +644,7 @@ M3U8 同样采用临时文件加原子替换。
 
 ```json
 {
-  "stream": "jakEa6sUOi",
+  "stream": "<STREAM_KEY>",
   "segments": [
     {
       "name": "segment_xxx.ts",
@@ -679,7 +679,7 @@ M3U8 同样采用临时文件加原子替换。
 家庭推流机需要额外向云端转推：
 
 ```text
-rtmp://114.132.229.184:1935/live
+rtmp://<SERVER_IP>:1935/live
 ```
 
 目的：继续维持老 FLV 页面。
@@ -962,7 +962,7 @@ Seeder
 
 职责：
 
-- 连接 `ws://114.132.229.184:8100`。
+- 连接 `ws://<SERVER_IP>:8100`。
 - 使用正确的 infoHash。
 - 生成符合 p2pml 格式的 peerId。
 - 执行 started announce。
@@ -1546,7 +1546,7 @@ M3 完成后：
 家宽：
 
 ```text
-OBS → rtmp://114.132.229.184:1935/live
+OBS → rtmp://<SERVER_IP>:1935/live
 ```
 
 停止 home-origin。

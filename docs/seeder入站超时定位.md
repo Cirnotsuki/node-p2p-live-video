@@ -40,7 +40,7 @@
 ⇒ 本机对外**只有经过自身 NAT 映射的进站能到**（hairpin 可以），陌生来源的入站探测被拦。
 `out-` 方向（seeder 先发 offer）不依赖陌生人入站，所以一直能连。
 
-**处置**：入站要稳只有 TURN。云端 `114.132.229.184` 起 coturn，`config.js` 的 `seeder.iceServers` 加
+**处置**：入站要稳只有 TURN。云端 `<SERVER_IP>` 起 coturn，`config.js` 的 `seeder.iceServers` 加
 `stun:<IP>:3478` 与 `turn:<IP>:3478?transport=udp`（占位注释已写进配置与模板）。TURN 中继把探测引流到自有服务器，
 不再看家宽 NAT 脸色；或者退一步在路由器上给 seeder 的 UDP 端口段做转发/DMZ（werift 随机端口，维护成本高，不推荐）。
 

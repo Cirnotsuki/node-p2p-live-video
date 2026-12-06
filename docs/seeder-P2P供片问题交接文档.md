@@ -25,7 +25,7 @@ OBS ──rtmp──▶ [lab/home]  家宽源站：ffmpeg 切 2s 分片 → home
                     └── [lab/seeder] Node 做种器（werift 实现 WebRTC + 厂商 p2pml 线协议）
                               │  WebSocket announce（自带 offers）
                               ▼
-                        [云端 114.132.229.184:8100] wt-tracker-lite（自建 WebTorrent tracker）
+                        [云端 <SERVER_IP>:8100] wt-tracker-lite（自建 WebTorrent tracker）
                               ▲
                               │  WebSocket announce / offer 中继 / answer 中继
                               │
@@ -101,7 +101,7 @@ OBS ──rtmp──▶ [lab/home]  家宽源站：ffmpeg 切 2s 分片 → home
 | 内网 | 以太网 `192.168.31.183/24`，网关 `192.168.31.1`（小米路由器） |
 | 其他网卡 | WireGuard 隧道 `UsagiV3` = `10.100.0.3/24`（clash-verge / verge-mihomo 常驻），默认路由仍走 `192.168.31.1` |
 | 公网映射 | `14.219.6.195`（STUN 实测到的 srflx 出口） |
-| 云端 | `114.132.229.184`：`8100` = 自建 lite tracker（TCP/WS），80 = nginx（观众页） |
+| 云端 | `<SERVER_IP>`：`8100` = 自建 lite tracker（TCP/WS），80 = nginx（观众页） |
 | IPv6 | **本机没有全局 IPv6 地址**（只有 169.254 链路本地）；远程观众 offer 里出现了 IPv6 srflx（`2408:...`）→ 观众有 v6，seeder 没有 |
 | STUN 可达性 | 只有 `stun.l.google.com:19302` 有响应；`stun.cloudflare.com` / `stun.qq.com` / `stun.miwifi.com` 全部超时【实测】 |
 
@@ -256,7 +256,7 @@ tracker 自然没有 offer 可分发（实测：跑 78s 期间 `在途offer:0`�
 | 方案 | 代价 | 能否解决跨网入站 | 需验证什么 |
 |---|---|---|---|
 | **A. 只依赖 `out-*` 方向**，放弃入站 | 0（**已实测通过**，2026-12-05 23:5x） | 实测可以：远程观众 `113.201.182.212` answer 后 connected，供片 3.3MB | 仍需连续 30min + 多观众稳定性；入站保留做冗余 |
-| **B. 云端 `114.132.229.184` 部署 coturn，配置 STUN+TURN** | 需装服务 + 中继带宽（单观众 4Mbps 级） | 一定能解决（中继不依赖家宽 NAT） | coturn 起来后 `ice-probe` 是否出现 `relay×N`；入站是否 `connected` |
+| **B. 云端 `<SERVER_IP>` 部署 coturn，配置 STUN+TURN** | 需装服务 + 中继带宽（单观众 4Mbps 级） | 一定能解决（中继不依赖家宽 NAT） | coturn 起来后 `ice-probe` 是否出现 `relay×N`；入站是否 `connected` |
 | **C. 给家宽开 IPv6，seeder 收集 IPv6 候选** | 依赖运营商/路由器；改动小 | 很可能解决（IPv6 无 NAT，远程观众已有 v6 候选） | `ice-probe` 是否出现 IPv6 host/srflx；远程观众是否走 v6 连通 |
 | **D. 路由器给该机做 UDP 端口转发 / DMZ** | 维护差、暴露面大；但 werift 支持 `icePortRange: [min,max]`【源码：`werift/lib/webrtc/src/api/peerConfig.js:112,475`】，把随机端口收敛成固定段后转发是可行的 | 能 | 在 `new RTCPeerConnection({iceServers, icePortRange})` 里传固定段（需在 config.js 加键并同步模板） |
 
