@@ -1,7 +1,0 @@
-npm error Lifecycle script `start` failed with error:
-npm error code 4294967295
-npm error path X:\@DS 开发\livejs\lab\server
-npm error workspace server@0.1.0
-npm error location X:\@DS 开发\livejs\lab\server
-npm error command failed
-npm error command C:\Windows\system32\cmd.exe /d /s /c node index.js

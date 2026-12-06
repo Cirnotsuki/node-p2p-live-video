@@ -1,9 +1,0 @@
-
-> start:server
-> npm start --workspace server
-
-
-> server@0.1.0 start
-> node index.js
-
-[server] koa 3 就绪 http://localhost:3000（数据目录 X:\@DS 开发\livejs\lab\server\data）

@@ -36,3 +36,11 @@ npm-debug.log*
 package-lock.json
 # seeder 运行日志
 seeder/logs/
+AGENTS.md
+docs/*
+cast.bat
+home.bat
+live.bat
+seeder.bat
+server.bat
+tracker.bat
