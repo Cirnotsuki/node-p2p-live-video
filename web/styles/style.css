@@ -7,7 +7,7 @@ body {
 
 #container {
 	display: grid;
-	grid-template-columns: 68% 1fr;
+	grid-template-columns: calc(100% - 640px) 1fr;
 	grid-template-rows: minmax(300px, 52vh) 1fr;
 	gap: 8px;
 	height: 100vh;

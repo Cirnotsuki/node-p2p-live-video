@@ -30,6 +30,17 @@ function fmt(ms) {
 	const d = new Date(ms);
 	return d.toLocaleString('zh-CN', { hour12: false });
 }
+// 滚动策略状态：仅消息数变化且用户贴近底部时自动跟随；
+// 用户翻看历史（滚动条离底超阈值）时不打扰；自己发消息后强制回到底部
+let lastCount = -1;
+let forceScroll = false;
+const NEAR_BOTTOM_PX = 40; // 滚动条距底部 40px 内视为「正在底部」
+function isNearBottom() {
+	return listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < NEAR_BOTTOM_PX;
+}
+function scrollToBottom() {
+	listEl.scrollTop = listEl.scrollHeight;
+}
 
 async function loadMessages() {
 	const midnight = new Date();
@@ -45,7 +56,10 @@ async function loadMessages() {
 		listEl.innerHTML =
 			msgs.map((m) => `<div class="message"><strong>${esc(m.uname)}</strong><span class="dt">${fmt(m.datetime)}</span><div>${esc(m.text)}</div></div>`).join('') ||
 			'<p style="color:#888">今天还没有消息</p>';
-		listEl.scrollTop = listEl.scrollHeight;
+		// 仅「消息数变化」且（贴近底部 或 自己刚发消息）时自动滚到底；翻历史不被打扰
+		if (msgs.length !== lastCount && (forceScroll || isNearBottom())) scrollToBottom();
+		lastCount = msgs.length;
+		forceScroll = false;
 	} catch (e) {
 		console.error(e);
 		/* 聊天失败不影响观影 */
@@ -63,6 +77,7 @@ async function sendText() {
 		});
 		if (res.ok) {
 			textEl.value = '';
+			forceScroll = true; // 自己发消息：下次渲染强制回到底部
 			loadMessages();
 		}
 	} catch (e) {
