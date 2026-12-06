@@ -274,6 +274,57 @@ class PeerSession {
 	}
 }
 
+// —— mDNS 自查（2026-12-06）：Chrome 的 host 候选是 *.local 隐私名。werift 内部会解析它，
+// 但解析结果不对外暴露；这里自己再解一次并打日志，用来判断「对端到底在不在本网段」：
+//   解析到 192.168.31.x → 同网段，走局域网本应可行；
+//   解析不到          → 不在本链路（跨 NAT/跨网段，或路由器挡了组播）。
+let mdnsProbe = null;
+function resolveLocalName(name, timeoutMs = 1500) {
+	return new Promise((resolve) => {
+		try {
+			if (!mdnsProbe) {
+				mdnsProbe = require('multicast-dns')();
+				mdnsProbe.on('error', () => {});
+			}
+		} catch (e) {
+			return resolve(null); // 没有 multicast-dns 依赖时静默跳过
+		}
+		let settled = false;
+		const onResponse = (res) => {
+			for (const a of res.answers || []) {
+				if (a.type === 'A' && String(a.name).toLowerCase() === name.toLowerCase()) {
+					settled = true;
+					cleanup();
+					resolve(a.data);
+					return;
+				}
+			}
+		};
+		const cleanup = () => {
+			if (mdnsProbe) mdnsProbe.removeListener('response', onResponse);
+			clearTimeout(timer);
+		};
+		const timer = setTimeout(() => {
+			if (!settled) {
+				cleanup();
+				resolve(null);
+			}
+		}, timeoutMs);
+		mdnsProbe.on('response', onResponse);
+		mdnsProbe.query({ questions: [{ name, type: 'A' }] });
+	});
+}
+
+// 异步打印对方 mDNS 候选的解析结果（不阻塞 answer 发送）
+function logRemoteMdns(offerSdp, log) {
+	const names = [...new Set(String(offerSdp || '').match(/[0-9a-z-]{20,}\.local/gi) || [])];
+	if (!names.length) return;
+	void Promise.all(names.map((n) => resolveLocalName(n))).then((addrs) => {
+		const text = names.map((n, i) => `${n.slice(0, 8)}…→${addrs[i] || '未解析'}`).join(' , ');
+		log(`对方 mDNS：${text}`);
+	});
+}
+
 // 应答入站 offer（浏览器发起）：werift 非 trickle，SDP 整体含候选返回
 // 注意：ondatachannel 在连接建立后才触发 ⇒ PeerSession 在回调内构造（dc 就绪），外部用 waitSession() 等待
 async function answerPeer({ offerSdp, iceServers, infoHash, provider, peerId, log = () => {}, onClosed = () => {} }) {
@@ -305,6 +356,7 @@ async function answerPeer({ offerSdp, iceServers, infoHash, provider, peerId, lo
 		}, 0);
 	};
 	await pc.setRemoteDescription({ type: 'offer', sdp: offerSdp });
+	logRemoteMdns(offerSdp, log); // 异步解析对方 *.local 候选，判断是否同网段（不阻塞后续流程）
 	const answer = await pc.createAnswer();
 	await pc.setLocalDescription(answer);
 	const sdp = pc.localDescription && pc.localDescription.sdp;

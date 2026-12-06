@@ -10,6 +10,7 @@ const HOST = location.hostname;
 const API_BASE = (q.get('api') || `${location.protocol}//${HOST}:3000`).replace(/\/$/, '');
 const STREAM_URL = q.get('src') || `${location.protocol}//${HOST}:3000/mirror/hls/jakEa6sUOi/index.m3u8`;
 const SWARM_ID = q.get('swarm') || 'node-p2p-live-video'; // 新栈专用 swarm（与旧生产 livejs-p2p-v1 隔离）；本地测试用 ?swarm=local-test 二级隔离
+const TRACKERS = (q.get('trackers') || '').split(',').map((s) => s.trim()).filter(Boolean); // ?trackers= 覆盖 announceTrackers（内网/本地调试用）
 const syncCount = 10 + Math.floor(Math.random() * 8); // 本端错位目标（片数 × 2s ≈ 20~34s 延迟）
 let hlsInstance = null; // 延迟显示用引用（renderStatus 可能在实例创建前被定时器调用）
 
@@ -87,7 +88,9 @@ const hls = new HlsWithP2P({
 	p2p: {
 		core: {
 			// 双写过渡（M3 联调前提）：公共 + 自建（同机派生 ws/wss 随页面协议）；tracker 间 swarm 不互通，seeder 与观众须共有同一 tracker 才能互相发现；全面切自建后可移除公共条目
-			announceTrackers: ['wss://tracker.novage.com.ua', 'wss://tracker.openwebtorrent.com', `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:8100`],
+			announceTrackers: TRACKERS.length
+				? TRACKERS
+				: [''wss://tracker.novage.com.ua'', ''wss://tracker.openwebtorrent.com'', ${location.protocol === ''https:'' ? ''wss'' : ''ws''}://:8100],
 			rtcConfig: {
 				iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:19302' }],
 			},
