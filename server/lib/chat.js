@@ -4,6 +4,8 @@
 const fs = require('fs/promises');
 const path = require('path');
 const Router = require('@koa/router');
+const presence = require('./presence');
+const visitorLog = require('./visitor-log');
 
 function createChatRoutes(DATA_DIR) {
   const router = new Router();
@@ -40,7 +42,10 @@ function createChatRoutes(DATA_DIR) {
   });
 
   // GET /messages?timestamp=... → 该时刻之后的消息（升序）
+  // 顺带当在线心跳：请求头 x-viewer-id 记一次活跃，响应头 X-Viewers 回当前在线观众数
   router.get('/messages', async (ctx) => {
+    presence.touch(ctx.get('x-viewer-id') || ctx.query.vid);
+    ctx.set('X-Viewers', String(presence.count()));
     const ts = Number(ctx.query.timestamp);
     if (!ctx.query.timestamp || isNaN(ts)) {
       ctx.status = 400;
@@ -75,6 +80,20 @@ function createChatRoutes(DATA_DIR) {
     }
     msgs.sort((a, b) => a.datetime - b.datetime);
     ctx.body = msgs;
+  });
+
+  // GET /viewers → 在线人数（两种口径一起给，便于对照）
+  //   viewers      = per-浏览器会话（lib/presence.js，vid 心跳）——同 NAT 多设备也分得清
+  //   visitorsByIp = per-来源 IP（lib/visitor-log.js 的 sessions）——同 NAT 会合成 1 个
+  router.get('/viewers', async (ctx) => {
+    presence.touch(ctx.get('x-viewer-id') || ctx.query.vid);
+    const activeMs = Number(ctx.query.activeMs) || 15000;
+    ctx.body = {
+      viewers: presence.count(),
+      visitorsByIp: visitorLog.snapshot(activeMs).activeCount,
+      activeMs,
+      ttlMs: presence.TTL_MS,
+    };
   });
 
   return router;

@@ -101,4 +101,16 @@ setInterval(() => {
 	}
 }, FLUSH_MS);
 
-module.exports = { initVisitorLog, visitorMiddleware };
+// 在线访客快照（供 /viewers 之类的接口用）：
+// 口径 = 最近 activeMs 内有过请求的来源 IP 数。注意按 IP 聚合 ⇒ 同一 NAT 后多个观众算 1 个，
+// 所以它适合「有多少路来客」，精确到浏览器会话请用 lib/presence.js 的 per-vid 计数。
+function snapshot(activeMs = 15000) {
+	const now = Date.now();
+	const active = [];
+	for (const [ip, s] of sessions) {
+		if (now - s.last <= activeMs) active.push({ ip, ua: s.ua, last: s.last, count: s.count });
+	}
+	return { activeCount: active.length, active };
+}
+
+module.exports = { initVisitorLog, visitorMiddleware, snapshot };

@@ -21,7 +21,8 @@ initVisitorLog(path.join(__dirname, 'logs', 'visitors'));
 app.use(visitorMiddleware());
 
 // 与生产一致：开发期全源放行（注意 origin=* 时不可带 credentials）
-app.use(cors({ origin: '*', credentials: false }));
+// exposeHeaders：跨源下浏览器才能读到 X-Viewers（在线观众数，见 lib/presence.js）
+app.use(cors({ origin: '*', credentials: false, exposeHeaders: ['X-Viewers'] }));
 
 // 镜像静态服务（M1-C 切换前提）：观众端 HTTP 兜底源（自带 .m3u8/.ts MIME + ACAO）
 const { createMirrorStatic } = require('./lib/mirror-static');

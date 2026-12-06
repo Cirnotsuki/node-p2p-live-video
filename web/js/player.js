@@ -30,7 +30,31 @@ const log = (line) => {
 };
 
 let peerCount = 0;
-const onlinePeerIds = new Set(); // 在线对端去重（peerId）；排除 seeder（-PM0400-SEED 前缀）后 size 即观众数
+// 已连上的 P2P 对端：用「最近活动时间」记账，而不是只靠 connect/disconnect 事件。
+// 旧写法（纯 Set）有两个坑：页面关闭时 SCTP 不一定发 disconnect，旧 peerId 会永远留着（偏多）；
+// 观众重连换个 peerId 又会多算一个。这里以「5 分钟内有活动」为准，并在 2s 刷新时清理。
+const peerLastSeen = new Map(); // peerId -> 最近活动时间
+const PEER_STALE_MS = 5 * 60 * 1000;
+const isSeederId = (id) => String(id).startsWith('-PM0400-SEED');
+const refreshPeerCount = () => {
+	const now = Date.now();
+	for (const [id, t] of peerLastSeen) if (now - t > PEER_STALE_MS) peerLastSeen.delete(id);
+	peerCount = peerLastSeen.size;
+};
+const markPeer = (id) => {
+	if (!id || isSeederId(id)) return; // seeder 不算对端
+	peerLastSeen.set(String(id), Date.now());
+	refreshPeerCount();
+};
+// 观众数口径：服务端在线人数（server/lib/presence.js，页面轮询 /messages 即心跳）。
+// 不用 peerCount 的原因：没连上任何 peer 的观众不计入、观众互相连又会重复计数，两头都会偏。
+let serverViewers = null;
+window.addEventListener('viewers', (e) => {
+	const n = Number(e.detail);
+	if (!Number.isFinite(n)) return;
+	serverViewers = n;
+	renderStatus();
+});
 let p2pChunks = 0;
 let downBytes = 0,
 	upChunks = 0,
@@ -56,12 +80,12 @@ const renderStatus = () => {
 	} catch (e) {
 		/* 指标采集失败不影响状态栏 */
 	}
-	document.getElementById('viewerCount').textContent = String(peerCount); // 左侧文字块 = 当前观众数（Peer 接入/断开监测）
+	document.getElementById('viewerCount').textContent = serverViewers == null ? '—' : String(serverViewers); // 左侧文字块 = 服务端在线观众数
 	const segTotal = httpSegBytes + p2pSegBytes;
 	const p2pPct = segTotal ? Math.round((p2pSegBytes / segTotal) * 100) : 0; // P2P 拉流占比 = p2p / (http + p2p)
 	const mb = (n) => (n / 1048576).toFixed(1);
 	statusEl.innerHTML =
-		`<span class="${mood}">${playState} | Peer:${peerCount} | P2P块:${p2pChunks}（${p2pPct}%） | 延迟:${lat}s（目标 ${syncCount * 2}s）| 边缘:${edgeLat}s | 上传:${mb(upBytes)}MB/下载:${mb(downBytes)}MB</span>` +
+		`<span class="${mood}">${playState} | P2P对端:${peerCount}（非观众数） | P2P块:${p2pChunks}（${p2pPct}%） | 延迟:${lat}s（目标 ${syncCount * 2}s）| 边缘:${edgeLat}s | 上传:${mb(upBytes)}MB/下载:${mb(downBytes)}MB</span>` +
 		(lastFatal ? ` <span class="bad">⚠️ ${lastFatal}</span>` : '');
 };
 
@@ -73,6 +97,7 @@ setInterval(() => {
 		iceQ.slice(iceFlushed).forEach((l) => log(`🧊 ${l}`));
 		iceFlushed = iceQ.length;
 	}
+	refreshPeerCount(); // 2s 一次清理失效对端，保证 P2P对端 数不虚高
 	renderStatus(); // 每 2 秒顺带刷新延迟/Peer/块数
 }, 2000);
 
@@ -90,7 +115,7 @@ const hls = new HlsWithP2P({
 			// 双写过渡（M3 联调前提）：公共 + 自建（同机派生 ws/wss 随页面协议）；tracker 间 swarm 不互通，seeder 与观众须共有同一 tracker 才能互相发现；全面切自建后可移除公共条目
 			announceTrackers: TRACKERS.length
 				? TRACKERS
-				: [''wss://tracker.novage.com.ua'', ''wss://tracker.openwebtorrent.com'', ${location.protocol === ''https:'' ? ''wss'' : ''ws''}://:8100],
+				: ['wss://tracker.novage.com.ua', 'wss://tracker.openwebtorrent.com', `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:8100`],
 			rtcConfig: {
 				iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:19302' }],
 			},
@@ -99,25 +124,25 @@ const hls = new HlsWithP2P({
 		onHlsJsCreated(hlsInstance) {
 			const eng = hlsInstance.p2pEngine;
 			eng.addEventListener('onPeerConnect', (d) => {
-				const id = d && d.peerId;
-				if (id && !String(id).startsWith('-PM0400-SEED')) onlinePeerIds.add(id); // 去重计数：重连/重试不再重复累加；seeder 不算观众
-				peerCount = onlinePeerIds.size;
+				markPeer(d && d.peerId);
 				log(`✅ Peer 连上：${JSON.stringify(d)}`);
 				renderStatus();
 				startPlayback('P2P 打洞就绪'); // 冷启动策略：首个 Peer 建立即拉流
 			});
 			eng.addEventListener('onPeerDisconnect', (d) => {
 				const id = d && d.peerId;
-				if (id) onlinePeerIds.delete(id);
-				peerCount = onlinePeerIds.size;
+				if (id) peerLastSeen.delete(String(id));
+				refreshPeerCount();
 				log(`❌ Peer 断开：${JSON.stringify(d)}`);
 				renderStatus();
 			});
 			// 数据块事件只累加不打日志（逐块打印会每秒刷上百行），
 			// 累计值在心跳里统一汇报；分片完成/错误逐条记录（downloadSource 是命中率统计来源）
-			eng.addEventListener('onChunkDownloaded', (d) => {
+			// 签名见 p2pml：onChunkDownloaded(bytesLength, downloadSource, peerId)
+			eng.addEventListener('onChunkDownloaded', (bytes, source, peerId) => {
 				p2pChunks++;
-				downBytes += typeof d === 'number' ? d : (d && d.bytes) || 0;
+				downBytes += typeof bytes === 'number' ? bytes : (bytes && bytes.bytes) || 0;
+				markPeer(peerId); // 用「最近活动」刷新该 peer 的存活时间，避免只靠 connect/disconnect 记账
 			});
 			eng.addEventListener('onChunkUploaded', (d) => {
 				upChunks++;
