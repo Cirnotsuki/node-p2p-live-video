@@ -119,3 +119,7 @@ English | [简体中文](README.md)
 - `docs/开发路线-源站搬家与node原生做种.md` —— M1~M4 里程碑与选型裁决
 - `protocol-research/WIRE-PROTOCOL.md` —— p2pml 线协议规格（【源码确认】级，seeder 实现依据）
 - `AGENTS.md` —— Agent 会话约定（配置纪律 / git 手动 / 生产只读等）
+
+## 许可证
+
+[MIT](LICENSE)

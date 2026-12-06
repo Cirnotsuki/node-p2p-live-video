@@ -1,7 +1,9 @@
 {
   "name": "node-p2p-live-video",
-  "private": true,
-  "description": "livejs P2P 改造实验区（M1~M4）。生产文件在 ../p2p/，本目录独立依赖树。",
+  "author": "Kuzuki Azusa",
+  "license": "MIT",
+  "private": false,
+  "description": "Node P2P 直播系统：FFmpeg 切片 + 镜像同步 + WebRTC P2P 分片分发（werift 做种器 / 零依赖 tracker / 观众页），10 Mbps 服务器上行支撑多人同时观影。",
   "workspaces": [
     "home",
     "seeder",
